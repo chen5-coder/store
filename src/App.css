@@ -1661,3 +1661,195 @@ select:focus-visible {
   from { opacity: 0; transform: translateY(-6px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+
+/* =========================================================
+   最畅销 & 最赚钱排行榜卡片 (Bestseller & Profit Leaderboard)
+   ========================================================= */
+.ranking-section {
+  margin-bottom: 18px;
+  padding: 16px 16px 15px;
+  border-radius: var(--radius-xl);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 248, 242, 0.94) 100%);
+  border: 1.5px solid #f4dfd2;
+  box-shadow: var(--shadow-soft);
+}
+
+.ranking-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.ranking-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ranking-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--ink-primary);
+}
+
+.ranking-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rank-tab-group {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: #f7ede5;
+  border: 1px solid #eeddcc;
+}
+
+.rank-tab-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rank-tab-btn.is-active {
+  background: #ffffff;
+  color: var(--macaron-peach-deep);
+  box-shadow: 0 2px 6px rgba(187, 143, 118, 0.18);
+}
+
+.rank-tab-btn.is-active.is-profit {
+  color: var(--macaron-mint-deep);
+}
+
+.ranking-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.rank-item {
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid #f3e6da;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rank-item--top1 {
+  background: linear-gradient(135deg, #fffdf4 0%, #fff4f7 100%);
+  border-color: #ffd5e2;
+}
+
+.rank-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rank-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rank-medal {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 900;
+  flex-shrink: 0;
+  background: #f5ebe2;
+  color: var(--ink-secondary);
+}
+
+.rank-medal--1 {
+  background: linear-gradient(135deg, #ffe28a, #ffc46b);
+  color: #7c4d00;
+  box-shadow: 0 3px 8px rgba(255, 196, 107, 0.35);
+}
+
+.rank-medal--2 {
+  background: linear-gradient(135deg, #eef2f6, #d6dee8);
+  color: #4a5568;
+}
+
+.rank-medal--3 {
+  background: linear-gradient(135deg, #f9dec9, #eab996);
+  color: #744210;
+}
+
+.rank-item-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rank-item-stat {
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  color: var(--macaron-peach-deep);
+}
+
+.rank-item-stat--profit {
+  color: var(--macaron-mint-deep);
+}
+
+.rank-bar-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: #f4eae1;
+  overflow: hidden;
+}
+
+.rank-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #ff9ebb, #ffc288);
+  transition: width 0.35s ease;
+}
+
+.rank-bar-fill--profit {
+  background: linear-gradient(90deg, #57c99f, #8ae3c2);
+}
+
+.rank-item-sub {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.slow-moving-tip {
+  margin-top: 11px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--macaron-lavender-bg);
+  border: 1px dashed var(--macaron-lavender-border);
+  color: var(--macaron-lavender-deep);
+  font-size: 12px;
+  font-weight: 700;
+}
