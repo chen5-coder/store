@@ -1,8 +1,8 @@
 /* =========================================================
-   奶油马卡龙高质感工作台 (Pastel Studio) — 响应式双端样式
+   奶油马卡龙高质感工作台 (Pastel Studio) — 响应式双端完整样式
    ========================================================= */
 
-@import url("https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Quicksand:wght@600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Quicksand:wght@600;700&family=ZCOOL+KuaiLe&display=swap");
 
 :root {
   --cream-bg-top: #fffdf8;
@@ -53,6 +53,9 @@
   --radius-lg: 20px;
   --radius-md: 15px;
   --radius-pill: 999px;
+
+  --display: "ZCOOL KuaiLe", "Quicksand", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --pop: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 *,
@@ -102,12 +105,27 @@ select:focus-visible {
 }
 
 /* =========================================================
-   背景柔光装饰与响应式主容器
+   背景柔光装饰、撒糖粒与响应式主容器
    ========================================================= */
 .pastel-shell {
   position: relative;
   min-height: 100svh;
   overflow-x: hidden;
+}
+
+.pastel-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.6;
+  background-image:
+    radial-gradient(circle, #ffc9db 2.6px, transparent 3.2px),
+    radial-gradient(circle, #b3ead4 2.6px, transparent 3.2px),
+    radial-gradient(circle, #fae098 2.6px, transparent 3.2px);
+  background-size: 140px 140px, 190px 190px, 230px 230px;
+  background-position: 12px 20px, 80px 90px, 40px 150px;
 }
 
 .bg-blob {
@@ -160,21 +178,67 @@ select:focus-visible {
 }
 
 /* =========================================================
-   顶部甜品小店风 Header（大屏内嵌导航胶囊）
+   手写感艺术字体标题
+   ========================================================= */
+.brand-title,
+.section-heading,
+.ranking-title,
+.trend-title,
+.bill-date,
+.empty-title,
+.receipt-shop-name,
+.sheet-product-title > span:first-child {
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: 0.5px;
+}
+
+/* =========================================================
+   顶部甜品小店风 Header（遮阳棚 + 大屏内嵌导航胶囊）
    ========================================================= */
 .cute-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px;
   margin-bottom: 18px;
-  padding: 14px 18px;
+  padding: 58px 18px 16px;
   border-radius: var(--radius-xl);
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(255, 246, 239, 0.92));
   border: 1.5px solid #f6e4d6;
   box-shadow: var(--shadow-soft);
   backdrop-filter: blur(12px);
+  overflow: visible;
+  padding-top: 72px !important;
+  padding-bottom: 18px !important;
+}
+
+/* 条纹棚布 */
+.cute-header::before {
+  content: "";
+  position: absolute;
+  left: -1.5px;
+  right: -1.5px;
+  top: -1.5px;
+  height: 22px;
+  border-radius: 26px 26px 0 0;
+  background: repeating-linear-gradient(90deg, #ff8fb1 0 28px, #fff6e4 28px 56px);
+}
+
+/* 扇形下摆 */
+.cute-header::after {
+  content: "";
+  position: absolute;
+  left: -1.5px;
+  right: -1.5px;
+  top: 20px;
+  height: 14px;
+  background:
+    radial-gradient(circle at 14px 0, #ff8fb1 13.5px, transparent 14.5px) 0 0 / 56px 14px repeat-x,
+    radial-gradient(circle at 14px 0, #fff6e4 13.5px, transparent 14.5px) 28px 0 / 56px 14px repeat-x;
+  filter: drop-shadow(0 3px 2px rgba(201, 59, 102, 0.12));
 }
 
 .brand-wrap {
@@ -194,6 +258,11 @@ select:focus-visible {
   background: linear-gradient(145deg, #ffe2ec, #fff3cf);
   border: 1.5px solid #ffd1e1;
   box-shadow: 0 5px 12px rgba(255, 143, 177, 0.24);
+  transition: transform 0.3s var(--pop);
+}
+
+.brand-mascot:hover {
+  transform: rotate(-10deg) scale(1.08);
 }
 
 .brand-title-row {
@@ -204,10 +273,8 @@ select:focus-visible {
 
 .brand-title {
   margin: 0;
-  font-size: 19px;
-  font-weight: 900;
+  font-size: 21px;
   color: var(--ink-primary);
-  letter-spacing: 0.2px;
 }
 
 .live-sync-pill {
@@ -249,6 +316,10 @@ select:focus-visible {
 }
 
 @media (min-width: 860px) {
+  .cute-header {
+    padding-top: 76px;
+  }
+
   .desktop-nav {
     display: flex;
     align-items: center;
@@ -283,6 +354,7 @@ select:focus-visible {
     background: linear-gradient(135deg, #ffe4ed, #fff1d4);
     color: #a33258;
     box-shadow: 0 4px 10px rgba(255, 158, 187, 0.25);
+    animation: bubble 0.35s var(--pop);
   }
 }
 
@@ -299,7 +371,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   轻提示 Toast
+   轻提示 Toast（便利贴风格）
    ========================================================= */
 .toast-banner {
   position: sticky;
@@ -310,18 +382,19 @@ select:focus-visible {
   gap: 9px;
   margin-bottom: 14px;
   padding: 12px 16px;
-  border-radius: 18px;
-  background: linear-gradient(135deg, #fff8e8, #fff0f6);
-  border: 1.5px solid #ffd4e4;
+  border-radius: 14px;
+  background: #fff9d6;
+  border: 1.5px dashed #f5c26b;
   color: #6b3f4f;
   font-size: 13.5px;
   font-weight: 800;
   box-shadow: var(--shadow-float);
+  transform: rotate(-1deg);
   animation: popIn 0.22s ease-out;
 }
 
 /* =========================================================
-   顶部汇总马卡龙数据看板（手机 3 列 / 桌面 4 列含毛利参考）
+   顶部汇总马卡龙数据看板（角落挂小马卡龙）
    ========================================================= */
 .summary-grid {
   display: grid;
@@ -351,6 +424,35 @@ select:focus-visible {
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
+.summary-card::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  height: 26px;
+  border-radius: 18px 18px 14px 14px / 14px 14px 12px 12px;
+  transform: rotate(14deg);
+  background: linear-gradient(
+    180deg,
+    var(--shell) 0 36%,
+    #fffaf0 36% 64%,
+    var(--shell) 64% 100%
+  );
+  box-shadow: 0 3px 6px rgba(150, 100, 80, 0.15);
+  animation: macaronPop 0.5s var(--pop) both;
+}
+
+.summary-card:nth-child(2)::after {
+  animation-delay: 0.08s;
+}
+.summary-card:nth-child(3)::after {
+  animation-delay: 0.16s;
+}
+.summary-card:nth-child(4)::after {
+  animation-delay: 0.24s;
+}
+
 .summary-card.clickable {
   cursor: pointer;
 }
@@ -365,11 +467,13 @@ select:focus-visible {
 }
 
 .summary-card--lemon {
+  --shell: #ffd166;
   background: linear-gradient(155deg, #fffef4, #fff3d1);
   border-color: var(--macaron-lemon-border);
 }
 
 .summary-card--peach {
+  --shell: #ff8fb1;
   background: linear-gradient(155deg, #fff8fa, #ffe7ef);
   border-color: var(--macaron-peach-border);
 }
@@ -380,11 +484,13 @@ select:focus-visible {
 }
 
 .summary-card--mint {
+  --shell: #57c99f;
   background: linear-gradient(155deg, #f5fffb, #dff9ed);
   border-color: var(--macaron-mint-border);
 }
 
 .summary-card--lavender {
+  --shell: #aba0f2;
   display: none;
   background: linear-gradient(155deg, #faf8ff, #ede8ff);
   border-color: var(--macaron-lavender-border);
@@ -403,6 +509,7 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 5px;
+  padding-right: 34px;
 }
 
 .summary-value {
@@ -598,7 +705,7 @@ select:focus-visible {
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 3px 9px rgba(189, 145, 120, 0.06);
-  transition: all 0.15s ease;
+  transition: transform 0.25s var(--pop), background 0.16s, box-shadow 0.16s, border-color 0.15s;
 }
 
 .cat-pill:hover {
@@ -649,12 +756,86 @@ select:focus-visible {
 }
 
 /* =========================================================
-   货品网格卡片列表（手机 1 列 / 平板 2 列 / 桌面 3 列）
+   货品照片选择器 (PhotoPicker)
+   ========================================================= */
+.photo-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: #fffcf8;
+  border: 1.5px dashed #ebd7c8;
+}
+
+.photo-preview {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #fff2f6, #fff8e6);
+  border: 2px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(175, 130, 108, 0.14);
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.photo-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.photo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 13px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--macaron-peach-border);
+  background: var(--macaron-peach-bg);
+  color: var(--macaron-peach-deep);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.photo-btn:hover {
+  filter: brightness(0.97);
+}
+
+.photo-btn:active {
+  transform: scale(0.95);
+}
+
+.photo-btn input[type="file"] {
+  display: none;
+}
+
+.photo-btn--ghost {
+  border-color: #ead9cc;
+  background: #ffffff;
+  color: var(--ink-secondary);
+}
+
+/* =========================================================
+   货品网格卡片列表（拍立得照片 + 和纸胶带 + 响应式三列）
    ========================================================= */
 .product-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 13px;
+  gap: 14px;
 }
 
 @media (min-width: 640px) {
@@ -677,6 +858,8 @@ select:focus-visible {
 }
 
 .product-card {
+  position: relative;
+  overflow: visible;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -688,6 +871,35 @@ select:focus-visible {
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
+/* 和纸胶带 */
+.product-card::before {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  top: 2px;
+  left: 24px;
+  width: 40px;
+  height: 14px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 201, 219, 0.9) 0 6px,
+    rgba(255, 240, 245, 0.9) 6px 12px
+  );
+  transform: rotate(-8deg);
+  box-shadow: 0 1px 3px rgba(150, 100, 80, 0.15);
+  pointer-events: none;
+}
+
+.product-card:nth-child(even)::before {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(179, 234, 212, 0.9) 0 6px,
+    rgba(233, 251, 243, 0.9) 6px 12px
+  );
+  transform: rotate(7deg);
+}
+
 .product-card:hover {
   transform: translateY(-3px);
   border-color: var(--card-border-hover);
@@ -697,6 +909,94 @@ select:focus-visible {
 .product-card--low {
   background: linear-gradient(160deg, #ffffff 30%, #fff5f8 100%);
   border-color: #ffd0de;
+}
+
+/* 货品照片/图标拍立得相框 */
+.product-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  margin-bottom: 12px;
+  border: 4px solid #ffffff;
+  border-radius: 14px;
+  box-shadow: 0 6px 14px rgba(150, 100, 80, 0.18);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #fff7f0;
+  transform: rotate(-1.5deg);
+  transition: transform 0.3s var(--pop);
+}
+
+.product-card:nth-child(even) .product-media {
+  transform: rotate(1.5deg);
+}
+
+.product-card:hover .product-media {
+  transform: rotate(0deg) scale(1.02);
+}
+
+@media (min-width: 1024px) {
+  .product-card::before {
+    left: 50%;
+    margin-left: -26px;
+    width: 52px;
+    top: 4px;
+  }
+
+  .product-media {
+    aspect-ratio: 4 / 3;
+    border-radius: 16px;
+  }
+}
+
+.product-media--饮料 {
+  background: linear-gradient(145deg, #ebf7fe, #dff2fd);
+}
+
+.product-media--零食 {
+  background: linear-gradient(145deg, #fff0f5, #ffe3ed);
+}
+
+.product-media--日用品 {
+  background: linear-gradient(145deg, #e9fbf3, #d7f5e8);
+}
+
+.product-media--其他 {
+  background: linear-gradient(145deg, #f3f0ff, #e7e1ff);
+}
+
+.product-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.product-media-ph {
+  font-size: 42px;
+  line-height: 1;
+  user-select: none;
+}
+
+.media-flag {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 240, 245, 0.94);
+  border: 1px solid #ffb5cb;
+  color: #b53058;
+  font-size: 11px;
+  font-weight: 900;
+  box-shadow: 0 3px 8px rgba(181, 48, 88, 0.18);
+}
+
+.product-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
 
 .product-card-top {
@@ -797,7 +1097,7 @@ select:focus-visible {
   transform: scale(0.92);
 }
 
-/* 库存水位进度条 */
+/* 库存水位进度条（糖果斑马纹） */
 .stock-meter-wrap {
   margin-top: 11px;
   padding: 9px 11px;
@@ -831,25 +1131,32 @@ select:focus-visible {
 
 .stock-bar-track {
   margin-top: 6px;
-  height: 6px;
+  height: 10px;
   border-radius: var(--radius-pill);
   background: #efe2d6;
+  box-shadow: inset 0 1px 2px rgba(150, 100, 80, 0.12);
   overflow: hidden;
 }
 
 .stock-bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, #57c99f, #86e0be);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.35) 0 6px, transparent 6px 12px),
+    linear-gradient(90deg, #57c99f, #86e0be);
   transition: width 0.3s ease;
 }
 
 .stock-bar-fill--low {
-  background: linear-gradient(90deg, #ffb74d, #ffd166);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.4) 0 6px, transparent 6px 12px),
+    linear-gradient(90deg, #ffb74d, #ffd166);
 }
 
 .stock-bar-fill--out {
-  background: #ff7ea6;
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.4) 0 6px, transparent 6px 12px),
+    linear-gradient(90deg, #ff7ea6, #ff9ebb);
 }
 
 .price-tags-row {
@@ -876,14 +1183,19 @@ select:focus-visible {
   color: var(--macaron-mint-deep);
 }
 
+/* 售价挂牌造型 */
 .price-tag--out {
+  position: relative;
+  padding-left: 16px;
   background: var(--macaron-peach-bg);
   color: var(--macaron-peach-deep);
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 10px 100%, 0 50%);
 }
 
 .price-tag--margin {
   background: var(--macaron-lavender-bg);
   color: var(--macaron-lavender-deep);
+  border: 1.5px dashed var(--macaron-lavender-border);
 }
 
 .product-actions-row {
@@ -904,7 +1216,7 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+  transition: transform 0.25s var(--pop), filter 0.14s ease, opacity 0.14s ease;
 }
 
 .action-pill-btn:hover:not(:disabled) {
@@ -912,7 +1224,7 @@ select:focus-visible {
 }
 
 .action-pill-btn:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: scale(0.9);
 }
 
 .action-pill-btn--in {
@@ -933,9 +1245,11 @@ select:focus-visible {
 }
 
 /* =========================================================
-   空状态卡片
+   空状态卡片（漂浮泡泡）
    ========================================================= */
 .empty-card {
+  position: relative;
+  overflow: hidden;
   padding: 42px 22px;
   border-radius: var(--radius-xl);
   background: rgba(255, 255, 255, 0.88);
@@ -944,14 +1258,40 @@ select:focus-visible {
   color: var(--ink-secondary);
 }
 
+.empty-card::before,
+.empty-card::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.empty-card::before {
+  width: 70px;
+  height: 70px;
+  left: -18px;
+  top: -18px;
+  background: #ffdbe7;
+}
+
+.empty-card::after {
+  width: 52px;
+  height: 52px;
+  right: -12px;
+  bottom: -12px;
+  background: #d5f6e8;
+}
+
 .empty-emoji {
+  display: inline-block;
   font-size: 38px;
   margin-bottom: 8px;
+  animation: wobble 1.2s var(--pop) 1;
 }
 
 .empty-title {
-  font-size: 15.5px;
-  font-weight: 800;
+  font-size: 16px;
   color: var(--ink-primary);
   margin-bottom: 4px;
 }
@@ -979,8 +1319,7 @@ select:focus-visible {
 
 .section-heading {
   margin: 0;
-  font-size: 17px;
-  font-weight: 900;
+  font-size: 18px;
   color: var(--ink-primary);
   display: flex;
   align-items: center;
@@ -1022,6 +1361,8 @@ select:focus-visible {
 }
 
 .primary-cute-btn {
+  position: relative;
+  overflow: hidden;
   min-height: 46px;
   border: none;
   border-radius: var(--radius-pill);
@@ -1033,6 +1374,19 @@ select:focus-visible {
   cursor: pointer;
   box-shadow: 0 8px 18px rgba(255, 142, 179, 0.32);
   transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+/* 糖霜高光 */
+.primary-cute-btn::before {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 3px;
+  height: 40%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.45), transparent);
+  pointer-events: none;
 }
 
 .primary-cute-btn:active:not(:disabled) {
@@ -1081,8 +1435,7 @@ select:focus-visible {
 }
 
 .bill-date {
-  font-size: 15.5px;
-  font-weight: 900;
+  font-size: 16px;
   color: var(--ink-primary);
   display: flex;
   align-items: center;
@@ -1095,6 +1448,7 @@ select:focus-visible {
   background: var(--macaron-lemon-bg);
   border: 1px solid var(--macaron-lemon-border);
   color: var(--macaron-lemon-deep);
+  font-family: "Quicksand", "Nunito", sans-serif;
   font-size: 11px;
   font-weight: 800;
 }
@@ -1345,7 +1699,7 @@ select:focus-visible {
   font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease, transform 0.14s ease;
+  transition: transform 0.25s var(--pop), background 0.16s ease, color 0.16s ease;
 }
 
 .nav-item:active {
@@ -1355,12 +1709,18 @@ select:focus-visible {
 .nav-item-icon {
   font-size: 17px;
   line-height: 1.1;
+  transition: transform 0.3s var(--pop);
 }
 
 .nav-item.is-active {
   background: linear-gradient(135deg, #ffe5ee, #fff2d6);
   color: #a9365d;
   box-shadow: 0 4px 10px rgba(255, 165, 195, 0.25);
+  animation: bubble 0.35s var(--pop);
+}
+
+.nav-item.is-active .nav-item-icon {
+  transform: translateY(-2px) scale(1.15);
 }
 
 /* =========================================================
@@ -1459,8 +1819,7 @@ select:focus-visible {
 }
 
 .sheet-product-title {
-  font-size: 16px;
-  font-weight: 900;
+  font-size: 16.5px;
   color: var(--ink-primary);
   display: flex;
   align-items: center;
@@ -1476,6 +1835,7 @@ select:focus-visible {
   border-radius: 12px;
   background: #fdf8f2;
   border: 1px solid #f2e5d7;
+  font-family: "Quicksand", "Nunito", sans-serif;
   font-size: 12px;
   color: var(--ink-secondary);
 }
@@ -1526,6 +1886,7 @@ select:focus-visible {
   font-size: 12px;
   font-weight: 800;
   cursor: pointer;
+  transition: transform 0.25s var(--pop), background 0.16s;
 }
 
 .quick-chip:active {
@@ -1647,22 +2008,6 @@ select:focus-visible {
   cursor: pointer;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sheetUp {
-  from { opacity: 0; transform: translateY(22px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes popIn {
-  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-
 /* =========================================================
    最畅销 & 最赚钱排行榜卡片 (Bestseller & Profit Leaderboard)
    ========================================================= */
@@ -1692,8 +2037,7 @@ select:focus-visible {
 
 .ranking-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 900;
+  font-size: 17px;
   color: var(--ink-primary);
 }
 
@@ -1753,6 +2097,7 @@ select:focus-visible {
 .rank-item--top1 {
   background: linear-gradient(135deg, #fffdf4 0%, #fff4f7 100%);
   border-color: #ffd5e2;
+  box-shadow: 0 6px 16px rgba(255, 196, 107, 0.28);
 }
 
 .rank-item-top {
@@ -1783,6 +2128,7 @@ select:focus-visible {
 }
 
 .rank-medal--1 {
+  font-size: 15px;
   background: linear-gradient(135deg, #ffe28a, #ffc46b);
   color: #7c4d00;
   box-shadow: 0 3px 8px rgba(255, 196, 107, 0.35);
@@ -1928,7 +2274,7 @@ select:focus-visible {
   justify-content: center;
   gap: 4px;
   white-space: nowrap;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  transition: transform 0.25s var(--pop), box-shadow 0.14s ease;
 }
 
 .cart-add-btn:hover:not(:disabled) {
@@ -1936,7 +2282,7 @@ select:focus-visible {
 }
 
 .cart-add-btn:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: scale(0.9);
 }
 
 .cart-add-btn:disabled {
@@ -2080,15 +2426,44 @@ select:focus-visible {
 }
 
 /* =========================================================
-   奶油马卡龙电子购物小票 (Cute Pastel Receipt)
+   奶油马卡龙电子购物小票（锯齿边 + 已结账印章）
    ========================================================= */
 .receipt-paper {
   position: relative;
+  margin-bottom: 10px;
   padding: 20px 18px;
   border-radius: 22px;
   background: linear-gradient(180deg, #fffef9 0%, #fff8f3 100%);
   border: 1.5px solid #f0dfd1;
   box-shadow: 0 12px 28px rgba(154, 108, 86, 0.14);
+}
+
+.receipt-paper::before {
+  content: "已结账";
+  position: absolute;
+  right: 14px;
+  top: 78px;
+  z-index: 2;
+  padding: 3px 10px;
+  border: 2.5px solid rgba(201, 59, 102, 0.55);
+  border-radius: 10px;
+  color: rgba(201, 59, 102, 0.6);
+  font-family: var(--display);
+  font-size: 18px;
+  transform: rotate(-12deg);
+  pointer-events: none;
+}
+
+.receipt-paper::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -9px;
+  height: 10px;
+  background:
+    linear-gradient(135deg, #fff8f3 5px, transparent 0) 0 0 / 14px 14px,
+    linear-gradient(225deg, #fff8f3 5px, transparent 0) 0 0 / 14px 14px;
 }
 
 .receipt-brand {
@@ -2099,8 +2474,7 @@ select:focus-visible {
 
 .receipt-shop-name {
   margin: 4px 0 2px;
-  font-size: 18px;
-  font-weight: 900;
+  font-size: 19px;
   color: var(--ink-primary);
 }
 
@@ -2164,7 +2538,7 @@ select:focus-visible {
   padding: 10px 12px;
   border-radius: 14px;
   background: linear-gradient(135deg, #fff0f5, #fff9e3);
-  border: 1px solid #ffd5e3;
+  border: 1.5px dashed #ffd5e3;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2188,7 +2562,6 @@ select:focus-visible {
   font-size: 11.5px;
   color: var(--ink-muted);
 }
-
 
 /* =========================================================
    近 7 日收支趋势双色柱状图 & CSV 导出按钮
@@ -2219,8 +2592,7 @@ select:focus-visible {
 
 .trend-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 900;
+  font-size: 17px;
   color: var(--ink-primary);
 }
 
@@ -2407,4 +2779,79 @@ select:focus-visible {
   gap: 8px;
   font-size: 12px;
   color: var(--ink-secondary);
+}
+
+/* =========================================================
+   关键帧动画 & 无障碍减动效适配
+   ========================================================= */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes macaronPop {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) rotate(-30deg) scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(14deg) scale(1);
+  }
+}
+
+@keyframes bubble {
+  from {
+    transform: scale(0.85);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes wobble {
+  0% {
+    transform: scale(0.5) rotate(-20deg);
+  }
+  60% {
+    transform: scale(1.12) rotate(8deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .summary-card::after,
+  .nav-item.is-active,
+  .desktop-nav-btn.is-active,
+  .empty-emoji {
+    animation: none;
+  }
 }
