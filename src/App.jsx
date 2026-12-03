@@ -39,17 +39,33 @@ function getLocalDateKey(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
+function getOffsetDateKey(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return getLocalDateKey(d);
+}
+
+function getLastNDaysKeys(days = 7) {
+  const keys = [];
+  const base = new Date();
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(base);
+    d.setDate(base.getDate() - i);
+    keys.push(getLocalDateKey(d));
+  }
+  return keys;
+}
+
 function getTimeString(date = new Date()) {
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
 }
 
-function generateReceiptNo() {
+function generateReceiptNo(dateKeyStr) {
   const now = new Date();
-  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
-    now.getDate()
-  ).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(
+  const cleanDate = (dateKeyStr || getLocalDateKey(now)).replace(/-/g, "");
+  const stamp = `${cleanDate}-${String(now.getHours()).padStart(2, "0")}${String(
     now.getMinutes()
   ).padStart(2, "0")}`;
   const rand = Math.floor(100 + Math.random() * 900);
@@ -77,13 +93,17 @@ export default function App() {
   const [logTypeFilter, setLogTypeFilter] = useState("all"); // "all" | "in" | "out"
   const [expandedBillId, setExpandedBillId] = useState(null);
 
+  // 7日趋势图当前点击选中的日期
+  const [selectedTrendDate, setSelectedTrendDate] = useState(() => getLocalDateKey());
+
   // 排行榜切换状态
   const [rankMetric, setRankMetric] = useState("qty"); // "qty" | "profit"
   const [rankScope, setRankScope] = useState("all"); // "all" | "today"
 
   // 购物车批量出货 & 电子小票状态
-  const [cart, setCart] = useState([]); // [{ productId, name, category, maxStock, qty, unitPrice }]
+  const [cart, setCart] = useState([]);
   const [cartModalOpen, setCartModalOpen] = useState(false);
+  const [cartDate, setCartDate] = useState(() => getLocalDateKey());
   const [customerName, setCustomerName] = useState("");
   const [activeReceipt, setActiveReceipt] = useState(null);
 
@@ -94,9 +114,11 @@ export default function App() {
   const [minStock, setMinStock] = useState("5");
   const [costPrice, setCostPrice] = useState("");
   const [sellPrice, setSellPrice] = useState("");
+  const [addDate, setAddDate] = useState(() => getLocalDateKey());
 
   // 单个货品进货 / 出货分开计价弹窗状态
   const [activeAction, setActiveAction] = useState(null);
+  const [actionDate, setActionDate] = useState(() => getLocalDateKey());
   const [qtyInput, setQtyInput] = useState("1");
   const [unitPriceInput, setUnitPriceInput] = useState("");
   const [totalAmountInput, setTotalAmountInput] = useState("");
@@ -113,6 +135,7 @@ export default function App() {
 
   // 修改 / 撤销流水弹窗状态
   const [editingLog, setEditingLog] = useState(null);
+  const [editLogDate, setEditLogDate] = useState(() => getLocalDateKey());
   const [editLogType, setEditLogType] = useState("out");
   const [editLogQty, setEditLogQty] = useState("1");
   const [editLogUnitPrice, setEditLogUnitPrice] = useState("");
@@ -174,7 +197,7 @@ export default function App() {
   }, []);
 
   // =========================================================
-  // 购物车批量出货逻辑
+  // 购物车批量出货逻辑（支持自选日期）
   // =========================================================
   const handleAddToCart = (product) => {
     const available = Number(product.stock || 0);
@@ -215,6 +238,11 @@ export default function App() {
     });
   };
 
+  const openCartDrawer = () => {
+    setCartDate(getLocalDateKey());
+    setCartModalOpen(true);
+  };
+
   const updateCartItemQty = (productId, delta) => {
     setCart((prev) =>
       prev
@@ -245,12 +273,10 @@ export default function App() {
   const cartTotalQty = cart.reduce((sum, item) => sum + item.qty, 0);
   const cartTotalAmount = cart.reduce((sum, item) => sum + item.qty * Number(item.unitPrice || 0), 0);
 
-  // 确认购物车批量出货并生成电子小票
   const handleCheckoutCart = async (e) => {
     e.preventDefault();
     if (cart.length === 0) return;
 
-    // 校验实时库存
     for (const item of cart) {
       const liveProd = products.find((p) => p.id === item.productId);
       const currentStock = liveProd ? Number(liveProd.stock || 0) : 0;
@@ -263,9 +289,9 @@ export default function App() {
     setSubmitting(true);
     try {
       const now = new Date();
-      const todayKey = getLocalDateKey(now);
-      const timeStr = getTimeString(now);
-      const receiptNo = generateReceiptNo();
+      const targetDateKey = cartDate || getLocalDateKey(now);
+      const timeStr = targetDateKey === getLocalDateKey(now) ? getTimeString(now) : "补录账单";
+      const receiptNo = generateReceiptNo(targetDateKey);
       const buyer = customerName.trim() || "门市顾客";
       const batch = writeBatch(db);
 
@@ -279,7 +305,6 @@ export default function App() {
         batchOutQty += item.qty;
         batchOutAmount += subtotal;
 
-        // 1. 扣减库存并同步最新售价
         const prodPatch = {
           stock: increment(-item.qty),
           updatedAt: serverTimestamp(),
@@ -289,7 +314,6 @@ export default function App() {
         }
         batch.update(doc(db, "products", item.productId), prodPatch);
 
-        // 2. 写入出货流水（绑定统一小票单号）
         const logRef = doc(collection(db, "stock_logs"));
         batch.set(logRef, {
           productId: item.productId,
@@ -302,7 +326,7 @@ export default function App() {
           note: `小票 ${receiptNo} · ${buyer}`,
           receiptNo,
           buyerName: buyer,
-          dateKey: todayKey,
+          dateKey: targetDateKey,
           createdAt: serverTimestamp(),
         });
 
@@ -317,11 +341,10 @@ export default function App() {
 
       const roundedTotal = Number(batchOutAmount.toFixed(2));
 
-      // 3. 累加到当日唯一账单
       batch.set(
-        doc(db, "daily_bills", todayKey),
+        doc(db, "daily_bills", targetDateKey),
         {
-          dateKey: todayKey,
+          dateKey: targetDateKey,
           outCount: increment(batchOutQty),
           outAmount: increment(roundedTotal),
           moveCount: increment(cart.length),
@@ -332,10 +355,9 @@ export default function App() {
 
       await batch.commit();
 
-      // 弹出奶油电子购物小票
       setActiveReceipt({
         receiptNo,
-        dateKey: todayKey,
+        dateKey: targetDateKey,
         timeStr,
         buyer,
         items: receiptLines,
@@ -346,7 +368,7 @@ export default function App() {
       setCart([]);
       setCustomerName("");
       setCartModalOpen(false);
-      showTip(`结账成功！已生成电子小票 ${receiptNo}`);
+      showTip(`结账成功！已计入 ${targetDateKey} 账单并生成小票`);
     } catch (err) {
       console.error(err);
       showTip("批量结账失败，请稍后重试");
@@ -355,7 +377,6 @@ export default function App() {
     }
   };
 
-  // 从历史流水重新打开小票弹窗
   const openReceiptFromLog = (targetLog) => {
     if (!targetLog.receiptNo) return;
     const sameReceiptLogs = logs.filter((l) => l.receiptNo === targetLog.receiptNo);
@@ -380,7 +401,6 @@ export default function App() {
     });
   };
 
-  // 一键复制电子小票文本发给顾客（WhatsApp / 微信）
   const handleCopyReceiptText = async () => {
     if (!activeReceipt) return;
     const itemLines = activeReceipt.items
@@ -417,7 +437,7 @@ export default function App() {
   };
 
   // =========================================================
-  // 单品进出货弹窗逻辑
+  // 单品进出货弹窗逻辑（支持自选记账日期）
   // =========================================================
   const populateActionPricing = (product, type, qtyValue = 1) => {
     const rawDefault = type === "in" ? product.costPrice : product.sellPrice;
@@ -432,6 +452,7 @@ export default function App() {
   const openStockModal = (product, type) => {
     const initialQty = 1;
     setActiveAction({ product, type });
+    setActionDate(getLocalDateKey());
     setQtyInput(String(initialQty));
     populateActionPricing(product, type, initialQty);
     setNoteInput("");
@@ -566,10 +587,11 @@ export default function App() {
   };
 
   // =========================================================
-  // 修改 / 撤销误记流水逻辑
+  // 修改 / 撤销误记流水逻辑（支持修改日期并跨天冲正账单）
   // =========================================================
   const openEditLogModal = (log) => {
     setEditingLog(log);
+    setEditLogDate(log.dateKey || getLocalDateKey());
     setEditLogType(log.type === "in" ? "in" : "out");
     setEditLogQty(String(log.quantity || 1));
     setEditLogUnitPrice(log.unitPrice != null ? String(log.unitPrice) : "");
@@ -630,6 +652,9 @@ export default function App() {
     const oldQty = Number(editingLog.quantity || 0);
     const oldAmount = Number(editingLog.amount || 0);
     const oldType = editingLog.type === "in" ? "in" : "out";
+    const oldDateKey = editingLog.dateKey || getLocalDateKey();
+    const newDateKey = editLogDate || oldDateKey;
+
     const linkedProduct = editingLog.productId
       ? products.find((p) => p.id === editingLog.productId)
       : null;
@@ -652,7 +677,9 @@ export default function App() {
       const batch = writeBatch(db);
       const roundedNewAmt = Number(newAmount.toFixed(2));
 
+      // 1. 更新流水本身（含新日期）
       batch.update(doc(db, "stock_logs", editingLog.id), {
+        dateKey: newDateKey,
         type: editLogType,
         quantity: newQty,
         unitPrice: newUnitPrice,
@@ -661,6 +688,7 @@ export default function App() {
         updatedAt: serverTimestamp(),
       });
 
+      // 2. 更新关联货品库存
       if (linkedProduct && netStockDelta !== 0) {
         batch.update(doc(db, "products", linkedProduct.id), {
           stock: increment(netStockDelta),
@@ -668,21 +696,20 @@ export default function App() {
         });
       }
 
-      const billDateKey = editingLog.dateKey || getLocalDateKey();
-      const billPatch = { updatedAt: serverTimestamp() };
-
-      if (oldType === editLogType) {
-        const diffQty = newQty - oldQty;
-        const diffAmt = Number((roundedNewAmt - oldAmount).toFixed(2));
-        if (editLogType === "in") {
-          billPatch.inCount = increment(diffQty);
-          billPatch.inAmount = increment(diffAmt);
-        } else {
-          billPatch.outCount = increment(diffQty);
-          billPatch.outAmount = increment(diffAmt);
-        }
-      } else {
-        if (oldType === "in") {
+      // 3. 更新每日唯一账单（支持同一天修改，也支持改日期跨天冲正）
+      if (oldDateKey === newDateKey) {
+        const billPatch = { updatedAt: serverTimestamp() };
+        if (oldType === editLogType) {
+          const diffQty = newQty - oldQty;
+          const diffAmt = Number((roundedNewAmt - oldAmount).toFixed(2));
+          if (editLogType === "in") {
+            billPatch.inCount = increment(diffQty);
+            billPatch.inAmount = increment(diffAmt);
+          } else {
+            billPatch.outCount = increment(diffQty);
+            billPatch.outAmount = increment(diffAmt);
+          }
+        } else if (oldType === "in") {
           billPatch.inCount = increment(-oldQty);
           billPatch.inAmount = increment(-oldAmount);
           billPatch.outCount = increment(newQty);
@@ -693,9 +720,44 @@ export default function App() {
           billPatch.inCount = increment(newQty);
           billPatch.inAmount = increment(roundedNewAmt);
         }
-      }
+        batch.set(doc(db, "daily_bills", newDateKey), billPatch, { merge: true });
+      } else {
+        // 跨天修改：从旧日期账单减掉，加到新日期账单
+        const oldBillRollback =
+          oldType === "in"
+            ? {
+                inCount: increment(-oldQty),
+                inAmount: increment(-oldAmount),
+                moveCount: increment(-1),
+                updatedAt: serverTimestamp(),
+              }
+            : {
+                outCount: increment(-oldQty),
+                outAmount: increment(-oldAmount),
+                moveCount: increment(-1),
+                updatedAt: serverTimestamp(),
+              };
 
-      batch.set(doc(db, "daily_bills", billDateKey), billPatch, { merge: true });
+        const newBillApply =
+          editLogType === "in"
+            ? {
+                dateKey: newDateKey,
+                inCount: increment(newQty),
+                inAmount: increment(roundedNewAmt),
+                moveCount: increment(1),
+                updatedAt: serverTimestamp(),
+              }
+            : {
+                dateKey: newDateKey,
+                outCount: increment(newQty),
+                outAmount: increment(roundedNewAmt),
+                moveCount: increment(1),
+                updatedAt: serverTimestamp(),
+              };
+
+        batch.set(doc(db, "daily_bills", oldDateKey), oldBillRollback, { merge: true });
+        batch.set(doc(db, "daily_bills", newDateKey), newBillApply, { merge: true });
+      }
 
       await batch.commit();
       setEditingLog(null);
@@ -769,7 +831,7 @@ export default function App() {
   };
 
   // =========================================================
-  // 新增货品与单品进出货确认
+  // 新增货品与单品进出货确认（支持自选日期）
   // =========================================================
   const handleAddProduct = async (e) => {
     e.preventDefault();
@@ -794,7 +856,7 @@ export default function App() {
 
     setSubmitting(true);
     try {
-      const todayKey = getLocalDateKey();
+      const targetDateKey = addDate || getLocalDateKey();
       const batch = writeBatch(db);
 
       const newProductRef = doc(collection(db, "products"));
@@ -823,16 +885,16 @@ export default function App() {
           unitPrice: parsedCost,
           amount: initInAmount > 0 ? initInAmount : null,
           note: "初始建档入库",
-          dateKey: todayKey,
+          dateKey: targetDateKey,
           createdAt: serverTimestamp(),
         });
       }
 
-      const billRef = doc(db, "daily_bills", todayKey);
+      const billRef = doc(db, "daily_bills", targetDateKey);
       batch.set(
         billRef,
         {
-          dateKey: todayKey,
+          dateKey: targetDateKey,
           inCount: increment(initStock > 0 ? initStock : 0),
           inAmount: increment(initInAmount),
           moveCount: increment(initStock > 0 ? 1 : 0),
@@ -849,9 +911,10 @@ export default function App() {
       setMinStock("5");
       setCostPrice("");
       setSellPrice("");
+      setAddDate(getLocalDateKey());
       setSelectedCategory("全部");
       setTab("stock");
-      showTip(`已新增货品：${cleanName}（${category}）`);
+      showTip(`已新增货品：${cleanName}（记入 ${targetDateKey}）`);
     } catch (err) {
       console.error(err);
       showTip("新增失败，请检查网络或 Firestore 规则");
@@ -888,7 +951,7 @@ export default function App() {
 
     setSubmitting(true);
     try {
-      const todayKey = getLocalDateKey();
+      const targetDateKey = actionDate || getLocalDateKey();
       const itemCategory = product.category || "其他";
       const delta = type === "in" ? qty : -qty;
       const roundedAmount = Number(parsedTotalAmount.toFixed(2));
@@ -915,27 +978,27 @@ export default function App() {
         unitPrice: parsedUnitPrice,
         amount: totalAmountInput.trim() === "" ? null : roundedAmount,
         note: noteInput.trim() || (type === "in" ? "进货补库" : "出货/售出"),
-        dateKey: todayKey,
+        dateKey: targetDateKey,
         createdAt: serverTimestamp(),
       });
 
       const billUpdate =
         type === "in"
           ? {
-              dateKey: todayKey,
+              dateKey: targetDateKey,
               inCount: increment(qty),
               inAmount: increment(roundedAmount),
               moveCount: increment(1),
               updatedAt: serverTimestamp(),
             }
           : {
-              dateKey: todayKey,
+              dateKey: targetDateKey,
               outCount: increment(qty),
               outAmount: increment(roundedAmount),
               moveCount: increment(1),
               updatedAt: serverTimestamp(),
             };
-      batch.set(doc(db, "daily_bills", todayKey), billUpdate, { merge: true });
+      batch.set(doc(db, "daily_bills", targetDateKey), billUpdate, { merge: true });
 
       await batch.commit();
 
@@ -946,8 +1009,8 @@ export default function App() {
       setNoteInput("");
       showTip(
         type === "in"
-          ? `已记进货 +${qty}（${product.name}）${roundedAmount > 0 ? `，进货额 ${roundedAmount.toFixed(2)}` : ""}`
-          : `已记出货 -${qty}（${product.name}）${roundedAmount > 0 ? `，出货额 ${roundedAmount.toFixed(2)}` : ""}`
+          ? `已记进货 +${qty}（${product.name} · ${targetDateKey}）`
+          : `已记出货 -${qty}（${product.name} · ${targetDateKey}）`
       );
     } catch (err) {
       console.error(err);
@@ -1035,9 +1098,40 @@ export default function App() {
   );
 
   const todayKey = getLocalDateKey();
+  const yesterdayKey = getOffsetDateKey(-1);
   const todayBill = bills.find((b) => b.id === todayKey || b.dateKey === todayKey);
   const todayOutAmount = Number(todayBill?.outAmount || 0);
   const todayInAmount = Number(todayBill?.inAmount || 0);
+
+  // =========================================================
+  // 近 7 日收支趋势图数据聚合
+  // =========================================================
+  const billMap = new Map(bills.map((b) => [b.dateKey || b.id, b]));
+  const last7Keys = getLastNDaysKeys(7);
+  const trend7Days = last7Keys.map((dk) => {
+    const found = billMap.get(dk);
+    const outAmt = Number(found?.outAmount || 0);
+    const inAmt = Number(found?.inAmount || 0);
+    return {
+      dateKey: dk,
+      shortLabel: dk.slice(5),
+      outAmt,
+      inAmt,
+      netAmt: outAmt - inAmt,
+    };
+  });
+
+  const maxTrendVal = Math.max(
+    10,
+    ...trend7Days.map((d) => Math.max(d.outAmt, d.inAmt))
+  );
+  const week7OutTotal = trend7Days.reduce((s, d) => s + d.outAmt, 0);
+  const week7InTotal = trend7Days.reduce((s, d) => s + d.inAmt, 0);
+  const week7NetTotal = week7OutTotal - week7InTotal;
+
+  const activeTrendDay =
+    trend7Days.find((d) => d.dateKey === selectedTrendDate) ||
+    trend7Days[trend7Days.length - 1];
 
   // 最畅销 & 最赚钱排行榜计算
   const productMap = new Map(products.map((p) => [p.id, p]));
@@ -1223,7 +1317,7 @@ export default function App() {
           </div>
         </section>
 
-        {/* 标签 1：库存清单（含购物车批量出货） */}
+        {/* 标签 1：库存清单 */}
         {tab === "stock" && (
           <div>
             {lowStockCount > 0 && (
@@ -1434,7 +1528,7 @@ export default function App() {
           </div>
         )}
 
-        {/* 标签 2：新增货品建档 */}
+        {/* 标签 2：新增货品建档（支持自选建档日期） */}
         {tab === "add" && (
           <form onSubmit={handleAddProduct} className="form-card">
             <h2 className="section-heading">✨ 新增货品建档</h2>
@@ -1503,6 +1597,37 @@ export default function App() {
               </div>
             </div>
 
+            <div className="field-group">
+              <label className="field-label" htmlFor="add-date">
+                📅 建档入库日期（默认今天，可补录历史日期）
+              </label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  id="add-date"
+                  type="date"
+                  value={addDate}
+                  onChange={(e) => setAddDate(e.target.value)}
+                  className="cute-input cute-input--box"
+                />
+                <button
+                  type="button"
+                  onClick={() => setAddDate(todayKey)}
+                  className="quick-chip"
+                  style={{ whiteSpace: "nowrap" }}
+                >
+                  今天
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddDate(yesterdayKey)}
+                  className="quick-chip"
+                  style={{ whiteSpace: "nowrap" }}
+                >
+                  昨天
+                </button>
+              </div>
+            </div>
+
             <div className="dual-price-box">
               <div className="dual-price-title">🏷️ 进货 / 出货分开预设单价（选填）</div>
               <div className="field-row-2">
@@ -1545,9 +1670,122 @@ export default function App() {
           </form>
         )}
 
-        {/* 标签 3：日期账单 + 最畅销/最赚钱榜单 */}
+        {/* 标签 3：7日趋势图 + 排行榜 + 每日账单 */}
         {tab === "bills" && (
           <div>
+            {/* 📊 近 7 日收支趋势图 */}
+            <section className="trend-section" aria-label="近7日收支趋势">
+              <div className="trend-header">
+                <div className="trend-title-wrap">
+                  <h2 className="trend-title">📊 近 7 日收支走势图</h2>
+                  <span className="trend-subtitle">点击任意柱子查看当天明细（支持补录历史日期自动汇总）</span>
+                </div>
+              </div>
+
+              <div className="trend-kpis">
+                <div className="trend-kpi-box">
+                  <div className="trend-kpi-label">7日总出货</div>
+                  <div className="trend-kpi-val trend-kpi-val--out">
+                    +{formatMoney(week7OutTotal)}
+                  </div>
+                </div>
+                <div className="trend-kpi-box">
+                  <div className="trend-kpi-label">7日总进货</div>
+                  <div className="trend-kpi-val trend-kpi-val--in">
+                    -{formatMoney(week7InTotal)}
+                  </div>
+                </div>
+                <div className="trend-kpi-box">
+                  <div className="trend-kpi-label">7日净收支</div>
+                  <div
+                    className={`trend-kpi-val ${
+                      week7NetTotal >= 0 ? "trend-kpi-val--out" : "trend-kpi-val--in"
+                    }`}
+                  >
+                    {week7NetTotal >= 0
+                      ? `+${formatMoney(week7NetTotal)}`
+                      : formatMoney(week7NetTotal)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="trend-legend">
+                <span className="legend-item">
+                  <span className="legend-dot legend-dot--out" />
+                  出货营收
+                </span>
+                <span className="legend-item">
+                  <span className="legend-dot legend-dot--in" />
+                  进货成本
+                </span>
+              </div>
+
+              <div className="trend-chart-grid">
+                {trend7Days.map((day) => {
+                  const outHeight =
+                    day.outAmt > 0
+                      ? Math.max(10, Math.round((day.outAmt / maxTrendVal) * 86))
+                      : 4;
+                  const inHeight =
+                    day.inAmt > 0
+                      ? Math.max(10, Math.round((day.inAmt / maxTrendVal) * 86))
+                      : 4;
+                  const isToday = day.dateKey === todayKey;
+                  const isSelected = activeTrendDay?.dateKey === day.dateKey;
+
+                  return (
+                    <button
+                      key={day.dateKey}
+                      type="button"
+                      onClick={() => setSelectedTrendDate(day.dateKey)}
+                      className={`trend-day-col ${isSelected ? "is-selected" : ""}`}
+                    >
+                      <div className="trend-bars-stage">
+                        <div
+                          className="trend-bar trend-bar--out"
+                          style={{ height: `${outHeight}px` }}
+                          title={`出货: ${formatMoney(day.outAmt)}`}
+                        />
+                        <div
+                          className="trend-bar trend-bar--in"
+                          style={{ height: `${inHeight}px` }}
+                          title={`进货: ${formatMoney(day.inAmt)}`}
+                        />
+                      </div>
+                      <span className={`trend-day-label ${isToday ? "is-today" : ""}`}>
+                        {isToday ? "今天" : day.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeTrendDay && (
+                <div className="trend-selected-detail">
+                  <span>
+                    📅 <strong>{activeTrendDay.dateKey}</strong>
+                  </span>
+                  <span>
+                    出货{" "}
+                    <strong style={{ color: "var(--macaron-peach-deep)" }}>
+                      +{formatMoney(activeTrendDay.outAmt)}
+                    </strong>{" "}
+                    · 进货{" "}
+                    <strong style={{ color: "var(--macaron-mint-deep)" }}>
+                      -{formatMoney(activeTrendDay.inAmt)}
+                    </strong>{" "}
+                    · 净收支{" "}
+                    <strong>
+                      {activeTrendDay.netAmt >= 0
+                        ? `+${formatMoney(activeTrendDay.netAmt)}`
+                        : formatMoney(activeTrendDay.netAmt)}
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </section>
+
+            {/* 🏆 最畅销 & 最赚钱排行榜 */}
             <section className="ranking-section" aria-label="最畅销排行榜">
               <div className="ranking-header">
                 <div className="ranking-title-group">
@@ -1679,12 +1917,13 @@ export default function App() {
               )}
             </section>
 
+            {/* 每日唯一账单卡片 */}
             <div className="bills-grid">
               {bills.length === 0 ? (
                 <div className="empty-card" style={{ gridColumn: "1 / -1" }}>
                   <div className="empty-emoji">🧾</div>
                   <div className="empty-title">暂无日期账单</div>
-                  <div className="empty-desc">发生进货或出货后会自动汇总到当天唯一账单。</div>
+                  <div className="empty-desc">发生进货或出货后会自动汇总到对应日期账单。</div>
                 </div>
               ) : (
                 bills.map((bill) => {
@@ -1799,7 +2038,7 @@ export default function App() {
           </div>
         )}
 
-        {/* 标签 4：进出货流水（支持查看电子小票 & 记错了修改） */}
+        {/* 标签 4：进出货流水 */}
         {tab === "logs" && (
           <div>
             <div className="log-filter-bar">
@@ -1909,7 +2148,7 @@ export default function App() {
           </div>
           <button
             type="button"
-            onClick={() => setCartModalOpen(true)}
+            onClick={openCartDrawer}
             className="floating-cart-btn"
           >
             去结账出小票 →
@@ -1934,7 +2173,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* 购物车批量结账抽屉 */}
+      {/* 购物车批量结账抽屉（支持自选日期） */}
       {cartModalOpen && (
         <div
           className="modal-overlay"
@@ -2011,6 +2250,37 @@ export default function App() {
             </div>
 
             <div className="field-group">
+              <label className="field-label" htmlFor="cart-date">
+                📅 结账日期（默认今天，可选择补录日期）
+              </label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  id="cart-date"
+                  type="date"
+                  value={cartDate}
+                  onChange={(e) => setCartDate(e.target.value)}
+                  className="cute-input cute-input--box"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCartDate(todayKey)}
+                  className="quick-chip"
+                  style={{ whiteSpace: "nowrap" }}
+                >
+                  今天
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCartDate(yesterdayKey)}
+                  className="quick-chip"
+                  style={{ whiteSpace: "nowrap" }}
+                >
+                  昨天
+                </button>
+              </div>
+            </div>
+
+            <div className="field-group">
               <label className="field-label" htmlFor="cart-buyer">
                 顾客名称 / 桌号 / 备注（印在小票上，选填）
               </label>
@@ -2074,7 +2344,7 @@ export default function App() {
                   <strong>{activeReceipt.receiptNo}</strong>
                 </div>
                 <div className="receipt-meta-row">
-                  <span>交易时间</span>
+                  <span>交易日期</span>
                   <span>
                     {activeReceipt.dateKey} {activeReceipt.timeStr}
                   </span>
@@ -2111,7 +2381,7 @@ export default function App() {
               </div>
 
               <div className="receipt-footer-note">
-                库存与今日账单已自动同步更新 · 谢谢惠顾 ✨
+                库存与对应日期账单已同步更新 · 谢谢惠顾 ✨
               </div>
             </div>
 
@@ -2136,7 +2406,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 单品进货 / 出货分开计价面板 */}
+      {/* 单品进货 / 出货分开计价面板（支持自选记账日期） */}
       {activeAction && (
         <div
           className="modal-overlay"
@@ -2192,6 +2462,37 @@ export default function App() {
                     ? formatMoney(activeAction.product.sellPrice)
                     : "-"}
                 </span>
+              </div>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="move-date">
+                📅 记账日期（默认今天，可选择补录其他日期）
+              </label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  id="move-date"
+                  type="date"
+                  value={actionDate}
+                  onChange={(e) => setActionDate(e.target.value)}
+                  className="cute-input cute-input--box"
+                />
+                <button
+                  type="button"
+                  onClick={() => setActionDate(todayKey)}
+                  className="quick-chip"
+                  style={{ whiteSpace: "nowrap" }}
+                >
+                  今天
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActionDate(yesterdayKey)}
+                  className="quick-chip"
+                  style={{ whiteSpace: "nowrap" }}
+                >
+                  昨天
+                </button>
               </div>
             </div>
 
@@ -2351,7 +2652,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 修改 / 撤销误记流水弹窗 */}
+      {/* 修改 / 撤销误记流水弹窗（支持修改日期并跨天重算账单） */}
       {editingLog && (
         <div
           className="modal-overlay"
@@ -2373,13 +2674,13 @@ export default function App() {
                 <span>
                   {getCategoryEmoji(editingLog.category)} {editingLog.productName}
                 </span>
-                <span className="stock-chip">📅 {editingLog.dateKey || "-"}</span>
+                <span className="stock-chip">原日期 {editingLog.dateKey || "-"}</span>
               </div>
               <div className="empty-desc" style={{ marginTop: 4 }}>
                 原记录：{editingLog.type === "in" ? "进货 +" : "出货 -"}
                 {editingLog.quantity} 件
                 {editingLog.amount != null ? `（金额 ${formatMoney(editingLog.amount)}）` : ""}
-                ，保存后将自动重算当前库存与当日账单。
+                ，改日期或改数量后会自动重算库存与对应每日账单。
               </div>
             </div>
 
@@ -2400,18 +2701,33 @@ export default function App() {
               </button>
             </div>
 
-            <div className="field-group">
-              <label className="field-label" htmlFor="edit-log-qty">
-                正确数量 *
-              </label>
-              <input
-                id="edit-log-qty"
-                type="number"
-                min="1"
-                value={editLogQty}
-                onChange={(e) => updateEditLogQty(e.target.value)}
-                className="cute-input cute-input--box"
-              />
+            <div className="field-row-2">
+              <div className="field-group">
+                <label className="field-label" htmlFor="edit-log-date">
+                  📅 正确日期 *
+                </label>
+                <input
+                  id="edit-log-date"
+                  type="date"
+                  value={editLogDate}
+                  onChange={(e) => setEditLogDate(e.target.value)}
+                  className="cute-input cute-input--box"
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="edit-log-qty">
+                  正确数量 *
+                </label>
+                <input
+                  id="edit-log-qty"
+                  type="number"
+                  min="1"
+                  value={editLogQty}
+                  onChange={(e) => updateEditLogQty(e.target.value)}
+                  className="cute-input cute-input--box"
+                />
+              </div>
             </div>
 
             <div className="field-row-2">
