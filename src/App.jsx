@@ -39,6 +39,23 @@ function getLocalDateKey(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
+function getTimeString(date = new Date()) {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function generateReceiptNo() {
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+    now.getDate()
+  ).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(
+    now.getMinutes()
+  ).padStart(2, "0")}`;
+  const rand = Math.floor(100 + Math.random() * 900);
+  return `RC-${stamp}-${rand}`;
+}
+
 function formatMoney(value) {
   return Number(value || 0).toFixed(2);
 }
@@ -64,6 +81,12 @@ export default function App() {
   const [rankMetric, setRankMetric] = useState("qty"); // "qty" | "profit"
   const [rankScope, setRankScope] = useState("all"); // "all" | "today"
 
+  // 购物车批量出货 & 电子小票状态
+  const [cart, setCart] = useState([]); // [{ productId, name, category, maxStock, qty, unitPrice }]
+  const [cartModalOpen, setCartModalOpen] = useState(false);
+  const [customerName, setCustomerName] = useState("");
+  const [activeReceipt, setActiveReceipt] = useState(null);
+
   // 新增货品表单状态
   const [name, setName] = useState("");
   const [category, setCategory] = useState("饮料");
@@ -72,7 +95,7 @@ export default function App() {
   const [costPrice, setCostPrice] = useState("");
   const [sellPrice, setSellPrice] = useState("");
 
-  // 进货 / 出货分开计价弹窗状态
+  // 单个货品进货 / 出货分开计价弹窗状态
   const [activeAction, setActiveAction] = useState(null);
   const [qtyInput, setQtyInput] = useState("1");
   const [unitPriceInput, setUnitPriceInput] = useState("");
@@ -88,9 +111,9 @@ export default function App() {
   const [editSellPrice, setEditSellPrice] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // 修改 / 撤销流水（记错了改错）弹窗状态
+  // 修改 / 撤销流水弹窗状态
   const [editingLog, setEditingLog] = useState(null);
-  const [editLogType, setEditLogType] = useState("out"); // "in" | "out"
+  const [editLogType, setEditLogType] = useState("out");
   const [editLogQty, setEditLogQty] = useState("1");
   const [editLogUnitPrice, setEditLogUnitPrice] = useState("");
   const [editLogAmount, setEditLogAmount] = useState("");
@@ -112,7 +135,6 @@ export default function App() {
     }, 3000);
   };
 
-  // 确保当日唯一账单存在
   const ensureDailyBill = async (dateKey = getLocalDateKey()) => {
     const billRef = doc(db, "daily_bills", dateKey);
     await setDoc(
@@ -151,6 +173,252 @@ export default function App() {
     };
   }, []);
 
+  // =========================================================
+  // 购物车批量出货逻辑
+  // =========================================================
+  const handleAddToCart = (product) => {
+    const available = Number(product.stock || 0);
+    if (available <= 0) {
+      showTip("该货品已售罄，无法加入购物车");
+      return;
+    }
+
+    setCart((prev) => {
+      const existing = prev.find((c) => c.productId === product.id);
+      if (existing) {
+        if (existing.qty >= available) {
+          showTip(`「${product.name}」最多只能选 ${available} 件（已达库存上限）`);
+          return prev;
+        }
+        showTip(`已加入结账袋：${product.name}（共 ${existing.qty + 1} 件）`);
+        return prev.map((c) =>
+          c.productId === product.id ? { ...c, qty: c.qty + 1, maxStock: available } : c
+        );
+      }
+
+      const defaultSell =
+        product.sellPrice != null && !Number.isNaN(Number(product.sellPrice))
+          ? Number(product.sellPrice)
+          : 0;
+      showTip(`已加入结账袋：${product.name}`);
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          name: product.name,
+          category: product.category || "其他",
+          maxStock: available,
+          qty: 1,
+          unitPrice: defaultSell,
+        },
+      ];
+    });
+  };
+
+  const updateCartItemQty = (productId, delta) => {
+    setCart((prev) =>
+      prev
+        .map((c) => {
+          if (c.productId !== productId) return c;
+          const liveProd = products.find((p) => p.id === productId);
+          const maxAllowed = liveProd ? Number(liveProd.stock || 0) : c.maxStock;
+          const nextQty = c.qty + delta;
+          if (nextQty > maxAllowed) {
+            showTip(`当前库存仅剩 ${maxAllowed} 件`);
+            return c;
+          }
+          return { ...c, qty: nextQty, maxStock: maxAllowed };
+        })
+        .filter((c) => c.qty > 0)
+    );
+  };
+
+  const updateCartItemPrice = (productId, rawPrice) => {
+    const parsed = rawPrice === "" ? 0 : Math.max(0, Number(rawPrice));
+    setCart((prev) =>
+      prev.map((c) =>
+        c.productId === productId ? { ...c, unitPrice: Number.isNaN(parsed) ? 0 : parsed } : c
+      )
+    );
+  };
+
+  const cartTotalQty = cart.reduce((sum, item) => sum + item.qty, 0);
+  const cartTotalAmount = cart.reduce((sum, item) => sum + item.qty * Number(item.unitPrice || 0), 0);
+
+  // 确认购物车批量出货并生成电子小票
+  const handleCheckoutCart = async (e) => {
+    e.preventDefault();
+    if (cart.length === 0) return;
+
+    // 校验实时库存
+    for (const item of cart) {
+      const liveProd = products.find((p) => p.id === item.productId);
+      const currentStock = liveProd ? Number(liveProd.stock || 0) : 0;
+      if (currentStock < item.qty) {
+        showTip(`「${item.name}」库存不足（当前仅剩 ${currentStock} 件），请先调整数量`);
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const now = new Date();
+      const todayKey = getLocalDateKey(now);
+      const timeStr = getTimeString(now);
+      const receiptNo = generateReceiptNo();
+      const buyer = customerName.trim() || "门市顾客";
+      const batch = writeBatch(db);
+
+      let batchOutQty = 0;
+      let batchOutAmount = 0;
+      const receiptLines = [];
+
+      cart.forEach((item) => {
+        const unitPrice = Number(item.unitPrice || 0);
+        const subtotal = Number((item.qty * unitPrice).toFixed(2));
+        batchOutQty += item.qty;
+        batchOutAmount += subtotal;
+
+        // 1. 扣减库存并同步最新售价
+        const prodPatch = {
+          stock: increment(-item.qty),
+          updatedAt: serverTimestamp(),
+        };
+        if (unitPrice > 0) {
+          prodPatch.sellPrice = unitPrice;
+        }
+        batch.update(doc(db, "products", item.productId), prodPatch);
+
+        // 2. 写入出货流水（绑定统一小票单号）
+        const logRef = doc(collection(db, "stock_logs"));
+        batch.set(logRef, {
+          productId: item.productId,
+          productName: item.name,
+          category: item.category || "其他",
+          type: "out",
+          quantity: item.qty,
+          unitPrice,
+          amount: subtotal,
+          note: `小票 ${receiptNo} · ${buyer}`,
+          receiptNo,
+          buyerName: buyer,
+          dateKey: todayKey,
+          createdAt: serverTimestamp(),
+        });
+
+        receiptLines.push({
+          name: item.name,
+          category: item.category || "其他",
+          qty: item.qty,
+          unitPrice,
+          subtotal,
+        });
+      });
+
+      const roundedTotal = Number(batchOutAmount.toFixed(2));
+
+      // 3. 累加到当日唯一账单
+      batch.set(
+        doc(db, "daily_bills", todayKey),
+        {
+          dateKey: todayKey,
+          outCount: increment(batchOutQty),
+          outAmount: increment(roundedTotal),
+          moveCount: increment(cart.length),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      await batch.commit();
+
+      // 弹出奶油电子购物小票
+      setActiveReceipt({
+        receiptNo,
+        dateKey: todayKey,
+        timeStr,
+        buyer,
+        items: receiptLines,
+        totalQty: batchOutQty,
+        totalAmount: roundedTotal,
+      });
+
+      setCart([]);
+      setCustomerName("");
+      setCartModalOpen(false);
+      showTip(`结账成功！已生成电子小票 ${receiptNo}`);
+    } catch (err) {
+      console.error(err);
+      showTip("批量结账失败，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 从历史流水重新打开小票弹窗
+  const openReceiptFromLog = (targetLog) => {
+    if (!targetLog.receiptNo) return;
+    const sameReceiptLogs = logs.filter((l) => l.receiptNo === targetLog.receiptNo);
+    const items = sameReceiptLogs.map((l) => ({
+      name: l.productName,
+      category: l.category || "其他",
+      qty: Number(l.quantity || 1),
+      unitPrice: Number(l.unitPrice || 0),
+      subtotal: Number(l.amount || 0),
+    }));
+    const totalQty = items.reduce((s, i) => s + i.qty, 0);
+    const totalAmount = items.reduce((s, i) => s + i.subtotal, 0);
+
+    setActiveReceipt({
+      receiptNo: targetLog.receiptNo,
+      dateKey: targetLog.dateKey || getLocalDateKey(),
+      timeStr: "",
+      buyer: targetLog.buyerName || "门市顾客",
+      items,
+      totalQty,
+      totalAmount,
+    });
+  };
+
+  // 一键复制电子小票文本发给顾客（WhatsApp / 微信）
+  const handleCopyReceiptText = async () => {
+    if (!activeReceipt) return;
+    const itemLines = activeReceipt.items
+      .map(
+        (it, idx) =>
+          `${idx + 1}. ${it.name} × ${it.qty}  (@${formatMoney(it.unitPrice)}) = ${formatMoney(
+            it.subtotal
+          )}`
+      )
+      .join("\n");
+
+    const text = [
+      `🧁 仓库小店 · 电子购物小票`,
+      `单号：${activeReceipt.receiptNo}`,
+      `日期：${activeReceipt.dateKey} ${activeReceipt.timeStr}`,
+      `顾客：${activeReceipt.buyer}`,
+      `------------------------`,
+      itemLines,
+      `------------------------`,
+      `共 ${activeReceipt.totalQty} 件 | 合计：${formatMoney(activeReceipt.totalAmount)}`,
+      `谢谢惠顾，欢迎下次再来 ✨`,
+    ].join("\n");
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showTip("已复制电子小票内容，可直接粘贴发给顾客！");
+      } else {
+        showTip("当前浏览器不支持自动复制");
+      }
+    } catch {
+      showTip("复制失败，请检查剪贴板权限");
+    }
+  };
+
+  // =========================================================
+  // 单品进出货弹窗逻辑
+  // =========================================================
   const populateActionPricing = (product, type, qtyValue = 1) => {
     const rawDefault = type === "in" ? product.costPrice : product.sellPrice;
     const defaultPrice = rawDefault != null ? Number(rawDefault) : null;
@@ -216,6 +484,9 @@ export default function App() {
     }
   };
 
+  // =========================================================
+  // 编辑 / 删除货品逻辑
+  // =========================================================
   const openEditModal = (product) => {
     setEditingProduct(product);
     setEditName(product.name || "");
@@ -295,7 +566,7 @@ export default function App() {
   };
 
   // =========================================================
-  // 打开「修改记错的流水」弹窗
+  // 修改 / 撤销误记流水逻辑
   // =========================================================
   const openEditLogModal = (log) => {
     setEditingLog(log);
@@ -335,7 +606,6 @@ export default function App() {
     }
   };
 
-  // 保存修改后的流水（自动冲正旧库存/旧账单，再写入新库存/新账单）
   const handleSaveEditLog = async (e) => {
     e.preventDefault();
     if (!editingLog) return;
@@ -364,9 +634,7 @@ export default function App() {
       ? products.find((p) => p.id === editingLog.productId)
       : null;
 
-    // 撤销旧操作后的库存变化：旧进货要减掉，旧出货要加回
     const revertStockDelta = oldType === "in" ? -oldQty : oldQty;
-    // 应用新操作后的库存变化：新进货要加上，新出货要减掉
     const applyStockDelta = editLogType === "in" ? newQty : -newQty;
     const netStockDelta = revertStockDelta + applyStockDelta;
 
@@ -384,7 +652,6 @@ export default function App() {
       const batch = writeBatch(db);
       const roundedNewAmt = Number(newAmount.toFixed(2));
 
-      // 1. 更新流水本身
       batch.update(doc(db, "stock_logs", editingLog.id), {
         type: editLogType,
         quantity: newQty,
@@ -394,7 +661,6 @@ export default function App() {
         updatedAt: serverTimestamp(),
       });
 
-      // 2. 如果关联货品还在库中，净调整库存
       if (linkedProduct && netStockDelta !== 0) {
         batch.update(doc(db, "products", linkedProduct.id), {
           stock: increment(netStockDelta),
@@ -402,7 +668,6 @@ export default function App() {
         });
       }
 
-      // 3. 冲正对应日期账单的旧金额/件数，并加上新金额/件数
       const billDateKey = editingLog.dateKey || getLocalDateKey();
       const billPatch = { updatedAt: serverTimestamp() };
 
@@ -417,7 +682,6 @@ export default function App() {
           billPatch.outAmount = increment(diffAmt);
         }
       } else {
-        // 如果连「进货/出货」方向都改了，两头分别加减
         if (oldType === "in") {
           billPatch.inCount = increment(-oldQty);
           billPatch.inAmount = increment(-oldAmount);
@@ -444,7 +708,6 @@ export default function App() {
     }
   };
 
-  // 彻底撤销并删除一条误记的流水（自动退回库存 + 扣回账单）
   const handleRevertAndDeleteLog = async (targetLog) => {
     if (!targetLog) return;
 
@@ -466,10 +729,8 @@ export default function App() {
     try {
       const batch = writeBatch(db);
 
-      // 1. 删除该条错账流水
       batch.delete(doc(db, "stock_logs", targetLog.id));
 
-      // 2. 退回库存
       if (linkedProduct && revertStockDelta !== 0) {
         batch.update(doc(db, "products", linkedProduct.id), {
           stock: increment(revertStockDelta),
@@ -477,7 +738,6 @@ export default function App() {
         });
       }
 
-      // 3. 退回对应日期账单的金额与笔数
       const billDateKey = targetLog.dateKey || getLocalDateKey();
       const billRollback =
         oldType === "in"
@@ -508,7 +768,9 @@ export default function App() {
     }
   };
 
-  // 新增货品
+  // =========================================================
+  // 新增货品与单品进出货确认
+  // =========================================================
   const handleAddProduct = async (e) => {
     e.preventDefault();
     const cleanName = name.trim();
@@ -598,7 +860,6 @@ export default function App() {
     }
   };
 
-  // 确认进货 / 出货
   const handleConfirmStockMove = async (e) => {
     e.preventDefault();
     if (!activeAction) return;
@@ -888,7 +1149,7 @@ export default function App() {
                   云端实时同步
                 </span>
               </div>
-              <p className="brand-subtitle">奶油记账 · 进价售价分算更清晰</p>
+              <p className="brand-subtitle">奶油记账 · 批量结账出小票</p>
             </div>
           </div>
 
@@ -962,7 +1223,7 @@ export default function App() {
           </div>
         </section>
 
-        {/* 标签 1：库存清单 */}
+        {/* 标签 1：库存清单（含购物车批量出货） */}
         {tab === "stock" && (
           <div>
             {lowStockCount > 0 && (
@@ -1058,6 +1319,7 @@ export default function App() {
                     item.sellPrice != null && item.costPrice != null
                       ? Number(item.sellPrice) - Number(item.costPrice)
                       : null;
+                  const inCartItem = cart.find((c) => c.productId === item.id);
 
                   return (
                     <article
@@ -1135,7 +1397,7 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="product-actions-row">
+                      <div className="product-actions-row--3">
                         <button
                           type="button"
                           onClick={() => openStockModal(item, "in")}
@@ -1152,6 +1414,16 @@ export default function App() {
                         >
                           <span>📤</span>
                           <span>- 出货</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddToCart(item)}
+                          disabled={currentStock <= 0}
+                          className={`cart-add-btn ${inCartItem ? "in-cart" : ""}`}
+                          title="加入购物车批量结账出小票"
+                        >
+                          <span>🛒</span>
+                          <span>{inCartItem ? `已选 ${inCartItem.qty}` : "加袋"}</span>
                         </button>
                       </div>
                     </article>
@@ -1527,7 +1799,7 @@ export default function App() {
           </div>
         )}
 
-        {/* 标签 4：进出货流水（支持每条记录「✎ 改错 / 🗑 撤销」） */}
+        {/* 标签 4：进出货流水（支持查看电子小票 & 记错了修改） */}
         {tab === "logs" && (
           <div>
             <div className="log-filter-bar">
@@ -1552,7 +1824,7 @@ export default function App() {
               <div className="empty-card">
                 <div className="empty-emoji">📝</div>
                 <div className="empty-title">暂无进出货流水</div>
-                <div className="empty-desc">去库存页点「+ 进货」或「- 出货」即可生成记录。</div>
+                <div className="empty-desc">去库存页点「+ 进货」「- 出货」或「🛒 加袋」即可生成记录。</div>
               </div>
             ) : (
               <div className="card-stack">
@@ -1602,6 +1874,15 @@ export default function App() {
                       </div>
 
                       <div className="log-actions-bar">
+                        {log.receiptNo && (
+                          <button
+                            type="button"
+                            onClick={() => openReceiptFromLog(log)}
+                            className="log-mini-btn"
+                          >
+                            🧾 查看小票
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openEditLogModal(log)}
@@ -1618,6 +1899,23 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {/* 悬浮购物车结账条 */}
+      {cart.length > 0 && tab === "stock" && (
+        <div className="floating-cart-bar">
+          <div className="floating-cart-info">
+            <span className="floating-cart-badge">🛒 {cartTotalQty} 件</span>
+            <span className="floating-cart-total">合计 {formatMoney(cartTotalAmount)}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCartModalOpen(true)}
+            className="floating-cart-btn"
+          >
+            去结账出小票 →
+          </button>
+        </div>
+      )}
 
       {/* 底部悬浮胶囊导航栏（手机端） */}
       <nav className="bottom-nav-wrap" aria-label="主导航">
@@ -1636,7 +1934,209 @@ export default function App() {
         </div>
       </nav>
 
-      {/* 进货 / 出货分开计价面板 */}
+      {/* 购物车批量结账抽屉 */}
+      {cartModalOpen && (
+        <div
+          className="modal-overlay"
+          onClick={() => setCartModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="购物车批量结账"
+        >
+          <form
+            onSubmit={handleCheckoutCart}
+            onClick={(e) => e.stopPropagation()}
+            className="modal-sheet"
+          >
+            <div className="sheet-handle" aria-hidden="true" />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 className="section-heading">🛒 批量出货结账袋</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setCart([]);
+                  setCartModalOpen(false);
+                }}
+                className="log-mini-btn log-mini-btn--danger"
+              >
+                清空袋子
+              </button>
+            </div>
+
+            <div className="cart-items-list">
+              {cart.map((c) => (
+                <div key={c.productId} className="cart-row">
+                  <div className="cart-row-top">
+                    <span style={{ fontWeight: 800, fontSize: 14 }}>
+                      {getCategoryEmoji(c.category)} {c.name}
+                    </span>
+                    <span style={{ fontWeight: 900, color: "var(--macaron-peach-deep)" }}>
+                      {formatMoney(c.qty * Number(c.unitPrice || 0))}
+                    </span>
+                  </div>
+
+                  <div className="cart-row-controls">
+                    <div className="mini-stepper">
+                      <button
+                        type="button"
+                        onClick={() => updateCartItemQty(c.productId, -1)}
+                        className="mini-step-btn"
+                      >
+                        −
+                      </button>
+                      <strong style={{ minWidth: 22, textAlign: "center" }}>{c.qty}</strong>
+                      <button
+                        type="button"
+                        onClick={() => updateCartItemQty(c.productId, 1)}
+                        className="mini-step-btn"
+                      >
+                        +
+                      </button>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+                      <span style={{ color: "var(--ink-secondary)" }}>单价</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={c.unitPrice}
+                        onChange={(e) => updateCartItemPrice(c.productId, e.target.value)}
+                        className="mini-price-input"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="cart-buyer">
+                顾客名称 / 桌号 / 备注（印在小票上，选填）
+              </label>
+              <input
+                id="cart-buyer"
+                type="text"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="例如：熟客阿明 / 宿舍 302"
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="receipt-total-box" style={{ marginTop: 0 }}>
+              <span className="receipt-total-label">共 {cartTotalQty} 件商品 · 应收合计</span>
+              <span className="receipt-total-val">{formatMoney(cartTotalAmount)}</span>
+            </div>
+
+            <div className="modal-footer-btns">
+              <button
+                type="button"
+                onClick={() => setCartModalOpen(false)}
+                className="btn-soft-cancel"
+              >
+                继续挑货
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || cart.length === 0}
+                className="btn-confirm-out"
+              >
+                {submitting ? "生成小票中..." : "🧾 确认出货并出小票"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 奶油马卡龙电子购物小票弹窗 */}
+      {activeReceipt && (
+        <div
+          className="modal-overlay"
+          onClick={() => setActiveReceipt(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="电子购物小票"
+        >
+          <div onClick={(e) => e.stopPropagation()} className="modal-sheet">
+            <div className="sheet-handle" aria-hidden="true" />
+
+            <div className="receipt-paper">
+              <div className="receipt-brand">
+                <div style={{ fontSize: 28 }}>🧁</div>
+                <h3 className="receipt-shop-name">仓库小店 · 购物小票</h3>
+                <div className="empty-desc">OFFICIAL PASTEL RECEIPT</div>
+              </div>
+
+              <div className="receipt-meta">
+                <div className="receipt-meta-row">
+                  <span>小票单号</span>
+                  <strong>{activeReceipt.receiptNo}</strong>
+                </div>
+                <div className="receipt-meta-row">
+                  <span>交易时间</span>
+                  <span>
+                    {activeReceipt.dateKey} {activeReceipt.timeStr}
+                  </span>
+                </div>
+                <div className="receipt-meta-row">
+                  <span>顾客信息</span>
+                  <span>{activeReceipt.buyer}</span>
+                </div>
+              </div>
+
+              <div className="receipt-table">
+                {activeReceipt.items.map((it, index) => (
+                  <div key={index} className="receipt-line">
+                    <div className="receipt-line-left">
+                      <span className="receipt-line-name">
+                        {getCategoryEmoji(it.category)} {it.name}
+                      </span>
+                      <span className="receipt-line-sub">
+                        {it.qty} 件 × {formatMoney(it.unitPrice)}
+                      </span>
+                    </div>
+                    <span className="receipt-line-amt">{formatMoney(it.subtotal)}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="receipt-total-box">
+                <span className="receipt-total-label">
+                  合计（共 {activeReceipt.totalQty} 件）
+                </span>
+                <span className="receipt-total-val">
+                  {formatMoney(activeReceipt.totalAmount)}
+                </span>
+              </div>
+
+              <div className="receipt-footer-note">
+                库存与今日账单已自动同步更新 · 谢谢惠顾 ✨
+              </div>
+            </div>
+
+            <div className="modal-footer-btns">
+              <button
+                type="button"
+                onClick={() => setActiveReceipt(null)}
+                className="btn-soft-cancel"
+              >
+                关闭
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyReceiptText}
+                className="primary-cute-btn"
+                style={{ flex: 1.6 }}
+              >
+                📋 复制小票发给顾客
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 单品进货 / 出货分开计价面板 */}
       {activeAction && (
         <div
           className="modal-overlay"

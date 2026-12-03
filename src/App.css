@@ -1902,3 +1902,289 @@ select:focus-visible {
   background: #ffe4ed;
   border-color: #ffabc5;
 }
+
+/* =========================================================
+   购物车批量出货 & 奶油电子结账小票样式
+   ========================================================= */
+.product-actions-row--3 {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cart-add-btn {
+  min-height: 41px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--macaron-lemon-border);
+  background: linear-gradient(135deg, #fffdf2, #fff3cf);
+  color: var(--macaron-lemon-deep);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cart-add-btn:hover:not(:disabled) {
+  box-shadow: 0 4px 12px rgba(255, 209, 102, 0.32);
+}
+
+.cart-add-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.cart-add-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cart-add-btn.in-cart {
+  background: linear-gradient(135deg, #ffe2ec, #fff0d6);
+  border-color: #ff9ebb;
+  color: #a83056;
+}
+
+/* 悬浮购物车结账条 */
+.floating-cart-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 78px;
+  transform: translateX(-50%);
+  z-index: 35;
+  width: calc(100% - 28px);
+  max-width: 460px;
+  padding: 10px 14px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #4a3728 0%, #634836 100%);
+  color: #fffdf9;
+  box-shadow: 0 14px 32px rgba(74, 55, 40, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  animation: popIn 0.2s ease-out;
+}
+
+@media (min-width: 860px) {
+  .floating-cart-bar {
+    bottom: 22px;
+    max-width: 520px;
+    padding: 12px 18px;
+  }
+}
+
+.floating-cart-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.floating-cart-badge {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--macaron-peach);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.floating-cart-total {
+  font-size: 15px;
+  font-weight: 900;
+  color: #ffd97d;
+  white-space: nowrap;
+}
+
+.floating-cart-btn {
+  border: none;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #ff96b8, #ffd166);
+  color: #3f2e21;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* 购物车清单行 */
+.cart-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 36svh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cart-row {
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1.5px solid #f2e4d8;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cart-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.cart-row-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mini-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mini-step-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 10px;
+  border: 1.5px solid #eed9c8;
+  background: #fffaf5;
+  color: var(--ink-primary);
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.mini-price-input {
+  width: 84px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 1.5px solid #eed9c8;
+  background: #fffdf9;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  text-align: right;
+}
+
+/* =========================================================
+   奶油马卡龙电子购物小票 (Cute Pastel Receipt)
+   ========================================================= */
+.receipt-paper {
+  position: relative;
+  padding: 20px 18px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #fffef9 0%, #fff8f3 100%);
+  border: 1.5px solid #f0dfd1;
+  box-shadow: 0 12px 28px rgba(154, 108, 86, 0.14);
+}
+
+.receipt-brand {
+  text-align: center;
+  padding-bottom: 12px;
+  border-bottom: 1.5px dashed #e6d3c3;
+}
+
+.receipt-shop-name {
+  margin: 4px 0 2px;
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--ink-primary);
+}
+
+.receipt-meta {
+  margin-top: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1.5px dashed #e6d3c3;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.receipt-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.receipt-table {
+  margin-top: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1.5px dashed #e6d3c3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.receipt-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.receipt-line-left {
+  display: flex;
+  flex-direction: column;
+}
+
+.receipt-line-name {
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.receipt-line-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.receipt-line-amt {
+  font-weight: 800;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.receipt-total-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #fff0f5, #fff9e3);
+  border: 1px solid #ffd5e3;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.receipt-total-label {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.receipt-total-val {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--macaron-peach-deep);
+}
+
+.receipt-footer-note {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
