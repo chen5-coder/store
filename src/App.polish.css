@@ -1,7 +1,7 @@
 /* =========================================================
-   App.polish.css — 放在 App.css 之后引入（import "./App.polish.css"）
-   只改排版 / 图片 / 响应式，不动马卡龙配色
-   断点：手机 <640 · 平板 640–1023 · 电脑 ≥1024
+   App.polish.css — imported after App.css (import "./App.polish.css")
+   Layout / imagery / responsive tweaks only — macaron color scheme untouched
+   Breakpoints: mobile <640 · tablet 640–1023 · desktop ≥1024
    ========================================================= */
 
 :root {
@@ -9,7 +9,7 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
 
-/* ---------- 容器：手机贴边、电脑居中并加宽 ---------- */
+/* ---------- Container: mobile edge-to-edge, desktop centered and widened ---------- */
 .app-container {
   max-width: 100%;
   padding: 12px 14px calc(var(--nav-h) + 28px + var(--safe-b));
@@ -21,7 +21,7 @@
   .app-container { max-width: 1240px; padding: 26px 36px 64px; }
 }
 
-/* ---------- 顶栏：手机紧凑，电脑导航居中 ---------- */
+/* ---------- Header: compact on mobile, centered nav on desktop ---------- */
 .cute-header { padding: 10px 14px; margin-bottom: 14px; gap: 10px; }
 .brand-mascot { width: 42px; height: 42px; border-radius: 14px; }
 .brand-title { font-size: 17px; }
@@ -37,7 +37,7 @@
   .brand-title { font-size: 20px; }
 }
 
-/* ---------- 汇总看板：手机横向滑动，不挤 ---------- */
+/* ---------- Summary dashboard: horizontal swipe on mobile, no squishing ---------- */
 .summary-grid {
   display: flex;
   gap: 10px;
@@ -69,7 +69,7 @@
   .summary-value { font-size: 28px; }
 }
 
-/* ---------- 工具栏：搜索栏吸顶 ---------- */
+/* ---------- Toolbar: sticky search bar ---------- */
 .toolbar-wrap {
   position: sticky;
   top: 0;
@@ -89,7 +89,7 @@
 }
 .category-pills::-webkit-scrollbar { display: none; }
 .cat-pill { flex-shrink: 0; }
-/* 表单里的分类胶囊允许换行 */
+/* Allow category pills in forms to wrap */
 .form-card .category-pills,
 .modal-sheet .category-pills { flex-wrap: wrap; overflow: visible; }
 @media (min-width: 860px) {
@@ -101,7 +101,7 @@
   }
 }
 
-/* ---------- 货品卡：手机左图右文 / 电脑上图下文 ---------- */
+/* ---------- Product cards: side-by-side on mobile / stacked on desktop ---------- */
 .product-grid { gap: 12px; }
 .product-card {
   display: grid;
@@ -133,10 +133,10 @@
   place-items: center;
   font-size: 36px;
 }
-.product-media--零食 { background: linear-gradient(145deg, #fff0f5, #ffd9e6); }
-.product-media--饮料 { background: linear-gradient(145deg, #ebf7fe, #cdeafa); }
-.product-media--日用品 { background: linear-gradient(145deg, #e9fbf3, #c7f2df); }
-.product-media--其他 { background: linear-gradient(145deg, #f3f0ff, #e0d9ff); }
+.product-media--Snacks { background: linear-gradient(145deg, #fff0f5, #ffd9e6); }
+.product-media--Drinks { background: linear-gradient(145deg, #ebf7fe, #cdeafa); }
+.product-media--Supplies { background: linear-gradient(145deg, #e9fbf3, #c7f2df); }
+.product-media--Others { background: linear-gradient(145deg, #f3f0ff, #e0d9ff); }
 .media-flag {
   position: absolute;
   left: 6px;
@@ -184,12 +184,12 @@
   .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
-/* ---------- 底部导航：安全区 + 大点击区 ---------- */
+/* ---------- Bottom nav: safe area + large tap targets ---------- */
 .bottom-nav-wrap { bottom: calc(10px + var(--safe-b)); }
 .nav-item { min-height: 52px; justify-content: center; }
 .floating-cart-bar { bottom: calc(var(--nav-h) + var(--safe-b) + 8px); }
 
-/* ---------- 弹窗：手机底部抽屉 / 电脑居中大卡 ---------- */
+/* ---------- Modals: bottom sheet on mobile / centered card on desktop ---------- */
 .modal-sheet { padding-bottom: calc(22px + var(--safe-b)); }
 @media (min-width: 520px) {
   .modal-sheet { max-width: 520px; }
@@ -198,7 +198,7 @@
   .modal-sheet { max-width: 560px; padding: 20px 26px 26px; }
 }
 
-/* ---------- 图片上传控件（建档 / 编辑） ---------- */
+/* ---------- Photo upload control (add / edit) ---------- */
 .photo-picker {
   display: flex;
   align-items: center;
@@ -231,7 +231,7 @@
 .photo-btn--ghost { background: #fff; border-color: #eadad0; color: var(--ink-secondary); }
 .photo-btn input { display: none; }
 
-/* ---------- 表单 / 账单 / 流水 在大屏更舒展 ---------- */
+/* ---------- Forms / bills / logs breathe more on large screens ---------- */
 @media (min-width: 860px) {
   .form-card { max-width: 680px; padding: 28px 30px; gap: 18px; }
   .log-filter-bar { margin-bottom: 18px; }
@@ -241,7 +241,7 @@
   .ranking-section, .trend-section { padding: 22px 24px; }
 }
 
-/* ---------- 无障碍 ---------- */
+/* ---------- Accessibility ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }

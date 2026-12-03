@@ -1,5 +1,5 @@
 /* =========================================================
-   奶油马卡龙高质感工作台 (Pastel Studio) — 响应式双端完整样式
+   Pastel macaron high-quality dashboard (Pastel Studio) — full responsive styles for mobile and desktop
    ========================================================= */
 
 @import url("https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Quicksand:wght@600;700&family=ZCOOL+KuaiLe&display=swap");
@@ -18,7 +18,7 @@
   --ink-secondary: #755e4e;
   --ink-muted: #a68f80;
 
-  /* 马卡龙高级色板 */
+  /* Macaron premium palette */
   --macaron-peach: #ff8fb1;
   --macaron-peach-deep: #c93b66;
   --macaron-peach-bg: #fff0f5;
@@ -105,7 +105,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   背景柔光装饰、撒糖粒与响应式主容器
+   Background soft glow decorations, sprinkles and the responsive main container
    ========================================================= */
 .pastel-shell {
   position: relative;
@@ -178,7 +178,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   手写感艺术字体标题
+   Handwritten-style art font headings
    ========================================================= */
 .brand-title,
 .section-heading,
@@ -194,7 +194,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   顶部甜品小店风 Header（遮阳棚 + 大屏内嵌导航胶囊）
+   Dessert-shop-style top header (awning + desktop inline nav pills)
    ========================================================= */
 .cute-header {
   position: relative;
@@ -215,7 +215,7 @@ select:focus-visible {
   padding-bottom: 18px !important;
 }
 
-/* 条纹棚布 */
+/* Striped awning cloth */
 .cute-header::before {
   content: "";
   position: absolute;
@@ -227,7 +227,7 @@ select:focus-visible {
   background: repeating-linear-gradient(90deg, #ff8fb1 0 28px, #fff6e4 28px 56px);
 }
 
-/* 扇形下摆 */
+/* Scalloped hem */
 .cute-header::after {
   content: "";
   position: absolute;
@@ -310,7 +310,7 @@ select:focus-visible {
   gap: 10px;
 }
 
-/* 桌面端顶部导航切换器（大于 860px 显示） */
+/* Desktop top navigation switcher (shown above 860px) */
 .desktop-nav {
   display: none;
 }
@@ -371,7 +371,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   轻提示 Toast（便利贴风格）
+   Toast notification (sticky-note style)
    ========================================================= */
 .toast-banner {
   position: sticky;
@@ -394,7 +394,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   顶部汇总马卡龙数据看板（角落挂小马卡龙）
+   Top macaron summary dashboard (mini macarons in the corners)
    ========================================================= */
 .summary-grid {
   display: grid;
@@ -547,7 +547,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   缺货一键补货条
+   One-tap low-stock restock bar
    ========================================================= */
 .restock-banner {
   display: flex;
@@ -590,7 +590,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   搜索栏 & 分类胶囊 & 排序条
+   Search bar, category pills and sort bar
    ========================================================= */
 .toolbar-wrap {
   display: flex;
@@ -725,38 +725,38 @@ select:focus-visible {
   color: inherit;
 }
 
-.cat-pill.is-active[data-cat="全部"] {
+.cat-pill.is-active[data-cat="All"] {
   background: linear-gradient(135deg, #ffe5ee, #fff0d5);
   border-color: #ffb5cc;
   color: #a63d63;
 }
 
-.cat-pill.is-active[data-cat="饮料"] {
+.cat-pill.is-active[data-cat="Drinks"] {
   background: var(--macaron-sky-bg);
   border-color: var(--macaron-sky);
   color: var(--macaron-sky-deep);
 }
 
-.cat-pill.is-active[data-cat="零食"] {
+.cat-pill.is-active[data-cat="Snacks"] {
   background: var(--macaron-peach-bg);
   border-color: var(--macaron-peach);
   color: var(--macaron-peach-deep);
 }
 
-.cat-pill.is-active[data-cat="日用品"] {
+.cat-pill.is-active[data-cat="Supplies"] {
   background: var(--macaron-mint-bg);
   border-color: var(--macaron-mint);
   color: var(--macaron-mint-deep);
 }
 
-.cat-pill.is-active[data-cat="其他"] {
+.cat-pill.is-active[data-cat="Others"] {
   background: var(--macaron-lavender-bg);
   border-color: var(--macaron-lavender);
   color: var(--macaron-lavender-deep);
 }
 
 /* =========================================================
-   货品照片选择器 (PhotoPicker)
+   Product photo picker (PhotoPicker)
    ========================================================= */
 .photo-picker {
   display: flex;
@@ -830,7 +830,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   货品网格卡片列表（拍立得照片 + 和纸胶带 + 响应式三列）
+   Product grid cards (polaroid photos + washi tape + responsive 3 columns)
    ========================================================= */
 .product-grid {
   display: grid;
@@ -871,7 +871,7 @@ select:focus-visible {
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
-/* 和纸胶带 */
+/* Washi tape */
 .product-card::before {
   content: "";
   position: absolute;
@@ -911,7 +911,7 @@ select:focus-visible {
   border-color: #ffd0de;
 }
 
-/* 货品照片/图标拍立得相框 */
+/* Product photo/icon polaroid frame */
 .product-media {
   position: relative;
   width: 100%;
@@ -950,19 +950,19 @@ select:focus-visible {
   }
 }
 
-.product-media--饮料 {
+.product-media--Drinks {
   background: linear-gradient(145deg, #ebf7fe, #dff2fd);
 }
 
-.product-media--零食 {
+.product-media--Snacks {
   background: linear-gradient(145deg, #fff0f5, #ffe3ed);
 }
 
-.product-media--日用品 {
+.product-media--Supplies {
   background: linear-gradient(145deg, #e9fbf3, #d7f5e8);
 }
 
-.product-media--其他 {
+.product-media--Others {
   background: linear-gradient(145deg, #f3f0ff, #e7e1ff);
 }
 
@@ -1036,25 +1036,25 @@ select:focus-visible {
   border: 1px solid transparent;
 }
 
-.badge-cat--饮料 {
+.badge-cat--Drinks {
   background: var(--macaron-sky-bg);
   border-color: var(--macaron-sky-border);
   color: var(--macaron-sky-deep);
 }
 
-.badge-cat--零食 {
+.badge-cat--Snacks {
   background: var(--macaron-peach-bg);
   border-color: var(--macaron-peach-border);
   color: var(--macaron-peach-deep);
 }
 
-.badge-cat--日用品 {
+.badge-cat--Supplies {
   background: var(--macaron-mint-bg);
   border-color: var(--macaron-mint-border);
   color: var(--macaron-mint-deep);
 }
 
-.badge-cat--其他 {
+.badge-cat--Others {
   background: var(--macaron-lavender-bg);
   border-color: var(--macaron-lavender-border);
   color: var(--macaron-lavender-deep);
@@ -1097,7 +1097,7 @@ select:focus-visible {
   transform: scale(0.92);
 }
 
-/* 库存水位进度条（糖果斑马纹） */
+/* Stock level progress bar (candy zebra stripes) */
 .stock-meter-wrap {
   margin-top: 11px;
   padding: 9px 11px;
@@ -1183,7 +1183,7 @@ select:focus-visible {
   color: var(--macaron-mint-deep);
 }
 
-/* 售价挂牌造型 */
+/* Selling price tag styling */
 .price-tag--out {
   position: relative;
   padding-left: 16px;
@@ -1245,7 +1245,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   空状态卡片（漂浮泡泡）
+   Empty state card (floating bubbles)
    ========================================================= */
 .empty-card {
   position: relative;
@@ -1302,7 +1302,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   表单卡片 (+ 建档 & 弹窗)
+   Form card (+ Add tab & modals)
    ========================================================= */
 .form-card {
   max-width: 560px;
@@ -1376,7 +1376,7 @@ select:focus-visible {
   transition: transform 0.14s ease, opacity 0.14s ease;
 }
 
-/* 糖霜高光 */
+/* Frosting highlight */
 .primary-cute-btn::before {
   content: "";
   position: absolute;
@@ -1399,7 +1399,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   日期账单 & 可视化收支比例条
+   Daily bills & visual sales/purchase ratio bar
    ========================================================= */
 .bills-grid {
   display: grid;
@@ -1494,7 +1494,7 @@ select:focus-visible {
   font-weight: 900;
 }
 
-/* 进出货比例条 */
+/* Stock in/out ratio bar */
 .ratio-bar {
   margin-top: 10px;
   height: 7px;
@@ -1572,7 +1572,7 @@ select:focus-visible {
   font-size: 12px;
 }
 
-/* 流水卡片 */
+/* Transaction log cards */
 .log-filter-bar {
   display: flex;
   gap: 7px;
@@ -1651,7 +1651,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   底部悬浮胶囊导航栏（仅移动端显示，桌面端自动隐藏）
+   Floating bottom pill navigation (mobile only, hidden on desktop)
    ========================================================= */
 .bottom-nav-wrap {
   position: fixed;
@@ -1724,7 +1724,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   进货 / 出货分开计价面板 & 编辑弹窗
+   Stock in / out pricing panels & edit modals
    ========================================================= */
 .modal-overlay {
   position: fixed;
@@ -2009,7 +2009,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   最畅销 & 最赚钱排行榜卡片 (Bestseller & Profit Leaderboard)
+   Best-seller & top-profit leaderboard cards
    ========================================================= */
 .ranking-section {
   margin-bottom: 18px;
@@ -2201,7 +2201,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   流水改错 & 撤销操作按钮
+   Transaction edit & undo action buttons
    ========================================================= */
 .log-actions-bar {
   margin-top: 9px;
@@ -2250,7 +2250,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   购物车批量出货 & 奶油电子结账小票样式
+   Batch checkout cart & pastel digital receipt styles
    ========================================================= */
 .product-actions-row--3 {
   display: grid;
@@ -2296,7 +2296,7 @@ select:focus-visible {
   color: #a83056;
 }
 
-/* 悬浮购物车结账条 */
+/* Floating cart checkout bar */
 .floating-cart-bar {
   position: fixed;
   left: 50%;
@@ -2361,7 +2361,7 @@ select:focus-visible {
   white-space: nowrap;
 }
 
-/* 购物车清单行 */
+/* Cart item rows */
 .cart-items-list {
   display: flex;
   flex-direction: column;
@@ -2426,7 +2426,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   奶油马卡龙电子购物小票（锯齿边 + 已结账印章）
+   Pastel macaron digital receipt (zigzag edge + PAID stamp)
    ========================================================= */
 .receipt-paper {
   position: relative;
@@ -2439,7 +2439,7 @@ select:focus-visible {
 }
 
 .receipt-paper::before {
-  content: "已结账";
+  content: "PAID";
   position: absolute;
   right: 14px;
   top: 78px;
@@ -2564,7 +2564,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   近 7 日收支趋势双色柱状图 & CSV 导出按钮
+   7-day sales/purchase trend dual-color bar chart & CSV export button
    ========================================================= */
 .trend-section {
   margin-bottom: 18px;
@@ -2782,7 +2782,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   关键帧动画 & 无障碍减动效适配
+   Keyframe animations & reduced-motion accessibility support
    ========================================================= */
 @keyframes fadeIn {
   from {
@@ -2857,7 +2857,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   顶部当前账号徽章 & 退出登录按钮
+   Current account badge & logout button in the header
    ========================================================= */
 .header-right-tools {
   flex-wrap: wrap;
@@ -2917,7 +2917,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   本地账号登录 / 注册页 (Pastel Cute Auth Screen)
+   Local account login / registration screen (Pastel Cute Auth Screen)
    ========================================================= */
 .auth-stage {
   position: relative;

@@ -174,34 +174,34 @@ export async function registerLocalAccount({ account, password, confirmPassword 
   const accountKey = normalizeAccountKey(displayAccount);
 
   if (!displayAccount) {
-    return { ok: false, error: "请输入账号名或邮箱" };
+    return { ok: false, error: "Please enter an account name or email" };
   }
   if (/\s/.test(displayAccount)) {
-    return { ok: false, error: "账号名或邮箱不能包含空格" };
+    return { ok: false, error: "Account name or email cannot contain spaces" };
   }
   if (displayAccount.length < 2 || displayAccount.length > 64) {
-    return { ok: false, error: "账号长度需在 2 到 64 个字符之间" };
+    return { ok: false, error: "Account must be between 2 and 64 characters" };
   }
   if (displayAccount.includes("@") && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(displayAccount)) {
-    return { ok: false, error: "邮箱格式不正确，请检查后再提交" };
+    return { ok: false, error: "Invalid email format — please check and try again" };
   }
 
   if (!password) {
-    return { ok: false, error: "请输入登录密码" };
+    return { ok: false, error: "Please enter a password" };
   }
   if (/\s/.test(password)) {
-    return { ok: false, error: "密码不能包含空格" };
+    return { ok: false, error: "Password cannot contain spaces" };
   }
   if (password.length < 6 || password.length > 64) {
-    return { ok: false, error: "密码长度需在 6 到 64 位之间" };
+    return { ok: false, error: "Password must be between 6 and 64 characters" };
   }
   if (password !== confirmPassword) {
-    return { ok: false, error: "两次输入的密码不一致，请重新确认" };
+    return { ok: false, error: "Passwords do not match — please confirm again" };
   }
 
   const users = readLocalUsers();
   if (users.some((u) => u.accountKey === accountKey)) {
-    return { ok: false, error: "该账号/邮箱已被注册，请直接登录或更换其他账号" };
+    return { ok: false, error: "This account/email is already registered — log in or use a different one" };
   }
 
   const salt = generateSalt();
@@ -229,21 +229,21 @@ export async function loginLocalAccount({ account, password }) {
   const accountKey = normalizeAccountKey(displayAccount);
 
   if (!displayAccount) {
-    return { ok: false, error: "请输入已注册的账号名或邮箱" };
+    return { ok: false, error: "Please enter a registered account name or email" };
   }
   if (!password) {
-    return { ok: false, error: "请输入登录密码" };
+    return { ok: false, error: "Please enter your password" };
   }
 
   const users = readLocalUsers();
   const matched = users.find((u) => u.accountKey === accountKey);
   if (!matched) {
-    return { ok: false, error: "该账号尚未注册，请先切换到「注册账号」创建账号" };
+    return { ok: false, error: "This account is not registered — switch to \"Register account\" to create one first" };
   }
 
   const candidateHash = await hashPasswordWithSalt(password, matched.salt);
   if (!constantTimeEquals(candidateHash, matched.passwordHash)) {
-    return { ok: false, error: "密码错误，请输入该账号注册时填写的密码" };
+    return { ok: false, error: "Incorrect password — use the password set at registration" };
   }
 
   const session = {
