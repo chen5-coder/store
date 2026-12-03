@@ -1853,3 +1853,52 @@ select:focus-visible {
   font-size: 12px;
   font-weight: 700;
 }
+
+/* =========================================================
+   流水改错 & 撤销操作按钮
+   ========================================================= */
+.log-actions-bar {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed #efe2d6;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.log-mini-btn {
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid #eeded0;
+  background: #fffaf5;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.log-mini-btn:hover {
+  background: var(--macaron-lemon-bg);
+  border-color: var(--macaron-lemon-border);
+  color: var(--ink-primary);
+}
+
+.log-mini-btn:active {
+  transform: scale(0.95);
+}
+
+.log-mini-btn--danger {
+  border-color: #ffd0df;
+  background: #fff3f7;
+  color: #b8335b;
+}
+
+.log-mini-btn--danger:hover {
+  background: #ffe4ed;
+  border-color: #ffabc5;
+}

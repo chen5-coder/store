@@ -61,8 +61,8 @@ export default function App() {
   const [expandedBillId, setExpandedBillId] = useState(null);
 
   // 排行榜切换状态
-  const [rankMetric, setRankMetric] = useState("qty"); // "qty" (销量榜) | "profit" (毛利榜)
-  const [rankScope, setRankScope] = useState("all"); // "all" (历史累计) | "today" (今日榜单)
+  const [rankMetric, setRankMetric] = useState("qty"); // "qty" | "profit"
+  const [rankScope, setRankScope] = useState("all"); // "all" | "today"
 
   // 新增货品表单状态
   const [name, setName] = useState("");
@@ -88,6 +88,15 @@ export default function App() {
   const [editSellPrice, setEditSellPrice] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // 修改 / 撤销流水（记错了改错）弹窗状态
+  const [editingLog, setEditingLog] = useState(null);
+  const [editLogType, setEditLogType] = useState("out"); // "in" | "out"
+  const [editLogQty, setEditLogQty] = useState("1");
+  const [editLogUnitPrice, setEditLogUnitPrice] = useState("");
+  const [editLogAmount, setEditLogAmount] = useState("");
+  const [editLogNote, setEditLogNote] = useState("");
+  const [confirmDeleteLog, setConfirmDeleteLog] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const tipTimerRef = useRef(null);
@@ -100,7 +109,7 @@ export default function App() {
     tipTimerRef.current = setTimeout(() => {
       setMessage("");
       tipTimerRef.current = null;
-    }, 2800);
+    }, 3000);
   };
 
   // 确保当日唯一账单存在
@@ -285,7 +294,221 @@ export default function App() {
     }
   };
 
-  // 新增货品（writeBatch 原子同步）
+  // =========================================================
+  // 打开「修改记错的流水」弹窗
+  // =========================================================
+  const openEditLogModal = (log) => {
+    setEditingLog(log);
+    setEditLogType(log.type === "in" ? "in" : "out");
+    setEditLogQty(String(log.quantity || 1));
+    setEditLogUnitPrice(log.unitPrice != null ? String(log.unitPrice) : "");
+    setEditLogAmount(log.amount != null ? String(log.amount) : "");
+    setEditLogNote(log.note || "");
+    setConfirmDeleteLog(false);
+  };
+
+  const updateEditLogQty = (val) => {
+    setEditLogQty(val);
+    const q = Number(val);
+    const p = Number(editLogUnitPrice);
+    if (
+      Number.isInteger(q) &&
+      q > 0 &&
+      editLogUnitPrice.trim() !== "" &&
+      !Number.isNaN(p) &&
+      p >= 0
+    ) {
+      setEditLogAmount((q * p).toFixed(2));
+    }
+  };
+
+  const handleEditLogPriceChange = (val) => {
+    setEditLogUnitPrice(val);
+    const q = Number(editLogQty);
+    const p = Number(val);
+    if (val.trim() === "") {
+      setEditLogAmount("");
+      return;
+    }
+    if (Number.isInteger(q) && q > 0 && !Number.isNaN(p) && p >= 0) {
+      setEditLogAmount((q * p).toFixed(2));
+    }
+  };
+
+  // 保存修改后的流水（自动冲正旧库存/旧账单，再写入新库存/新账单）
+  const handleSaveEditLog = async (e) => {
+    e.preventDefault();
+    if (!editingLog) return;
+
+    const newQty = Number(editLogQty);
+    const newUnitPrice = editLogUnitPrice.trim() === "" ? null : Number(editLogUnitPrice);
+    const newAmount = editLogAmount.trim() === "" ? 0 : Number(editLogAmount);
+
+    if (!Number.isInteger(newQty) || newQty <= 0) {
+      showTip("数量必须是大于 0 的整数");
+      return;
+    }
+    if (newUnitPrice !== null && (Number.isNaN(newUnitPrice) || newUnitPrice < 0)) {
+      showTip("单价不能为负数");
+      return;
+    }
+    if (Number.isNaN(newAmount) || newAmount < 0) {
+      showTip("金额不能为负数");
+      return;
+    }
+
+    const oldQty = Number(editingLog.quantity || 0);
+    const oldAmount = Number(editingLog.amount || 0);
+    const oldType = editingLog.type === "in" ? "in" : "out";
+    const linkedProduct = editingLog.productId
+      ? products.find((p) => p.id === editingLog.productId)
+      : null;
+
+    // 撤销旧操作后的库存变化：旧进货要减掉，旧出货要加回
+    const revertStockDelta = oldType === "in" ? -oldQty : oldQty;
+    // 应用新操作后的库存变化：新进货要加上，新出货要减掉
+    const applyStockDelta = editLogType === "in" ? newQty : -newQty;
+    const netStockDelta = revertStockDelta + applyStockDelta;
+
+    if (linkedProduct && Number(linkedProduct.stock || 0) + netStockDelta < 0) {
+      showTip(
+        `库存不足以按此修改扣减！改后库存将变为 ${
+          Number(linkedProduct.stock || 0) + netStockDelta
+        }`
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const batch = writeBatch(db);
+      const roundedNewAmt = Number(newAmount.toFixed(2));
+
+      // 1. 更新流水本身
+      batch.update(doc(db, "stock_logs", editingLog.id), {
+        type: editLogType,
+        quantity: newQty,
+        unitPrice: newUnitPrice,
+        amount: editLogAmount.trim() === "" ? null : roundedNewAmt,
+        note: editLogNote.trim() || (editLogType === "in" ? "进货补库" : "出货/售出"),
+        updatedAt: serverTimestamp(),
+      });
+
+      // 2. 如果关联货品还在库中，净调整库存
+      if (linkedProduct && netStockDelta !== 0) {
+        batch.update(doc(db, "products", linkedProduct.id), {
+          stock: increment(netStockDelta),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // 3. 冲正对应日期账单的旧金额/件数，并加上新金额/件数
+      const billDateKey = editingLog.dateKey || getLocalDateKey();
+      const billPatch = { updatedAt: serverTimestamp() };
+
+      if (oldType === editLogType) {
+        const diffQty = newQty - oldQty;
+        const diffAmt = Number((roundedNewAmt - oldAmount).toFixed(2));
+        if (editLogType === "in") {
+          billPatch.inCount = increment(diffQty);
+          billPatch.inAmount = increment(diffAmt);
+        } else {
+          billPatch.outCount = increment(diffQty);
+          billPatch.outAmount = increment(diffAmt);
+        }
+      } else {
+        // 如果连「进货/出货」方向都改了，两头分别加减
+        if (oldType === "in") {
+          billPatch.inCount = increment(-oldQty);
+          billPatch.inAmount = increment(-oldAmount);
+          billPatch.outCount = increment(newQty);
+          billPatch.outAmount = increment(roundedNewAmt);
+        } else {
+          billPatch.outCount = increment(-oldQty);
+          billPatch.outAmount = increment(-oldAmount);
+          billPatch.inCount = increment(newQty);
+          billPatch.inAmount = increment(roundedNewAmt);
+        }
+      }
+
+      batch.set(doc(db, "daily_bills", billDateKey), billPatch, { merge: true });
+
+      await batch.commit();
+      setEditingLog(null);
+      showTip(`已修正记录并自动重算库存与账单（${editingLog.productName}）`);
+    } catch (err) {
+      console.error(err);
+      showTip("修改记录失败，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 彻底撤销并删除一条误记的流水（自动退回库存 + 扣回账单）
+  const handleRevertAndDeleteLog = async (targetLog) => {
+    if (!targetLog) return;
+
+    const oldQty = Number(targetLog.quantity || 0);
+    const oldAmount = Number(targetLog.amount || 0);
+    const oldType = targetLog.type === "in" ? "in" : "out";
+    const linkedProduct = targetLog.productId
+      ? products.find((p) => p.id === targetLog.productId)
+      : null;
+
+    const revertStockDelta = oldType === "in" ? -oldQty : oldQty;
+
+    if (linkedProduct && Number(linkedProduct.stock || 0) + revertStockDelta < 0) {
+      showTip("当前剩余库存不足，无法直接撤销该笔入库记录");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const batch = writeBatch(db);
+
+      // 1. 删除该条错账流水
+      batch.delete(doc(db, "stock_logs", targetLog.id));
+
+      // 2. 退回库存
+      if (linkedProduct && revertStockDelta !== 0) {
+        batch.update(doc(db, "products", linkedProduct.id), {
+          stock: increment(revertStockDelta),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // 3. 退回对应日期账单的金额与笔数
+      const billDateKey = targetLog.dateKey || getLocalDateKey();
+      const billRollback =
+        oldType === "in"
+          ? {
+              inCount: increment(-oldQty),
+              inAmount: increment(-oldAmount),
+              moveCount: increment(-1),
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              outCount: increment(-oldQty),
+              outAmount: increment(-oldAmount),
+              moveCount: increment(-1),
+              updatedAt: serverTimestamp(),
+            };
+
+      batch.set(doc(db, "daily_bills", billDateKey), billRollback, { merge: true });
+
+      await batch.commit();
+      setEditingLog(null);
+      setConfirmDeleteLog(false);
+      showTip(`已撤销该笔记录，库存与账单已自动还原`);
+    } catch (err) {
+      console.error(err);
+      showTip("撤销失败，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 新增货品
   const handleAddProduct = async (e) => {
     e.preventDefault();
     const cleanName = name.trim();
@@ -375,7 +598,7 @@ export default function App() {
     }
   };
 
-  // 确认进货 / 出货（writeBatch 原子事务）
+  // 确认进货 / 出货
   const handleConfirmStockMove = async (e) => {
     e.preventDefault();
     if (!activeAction) return;
@@ -555,9 +778,7 @@ export default function App() {
   const todayOutAmount = Number(todayBill?.outAmount || 0);
   const todayInAmount = Number(todayBill?.inAmount || 0);
 
-  // =========================================================
-  // 最畅销 & 最赚钱排行榜聚合计算
-  // =========================================================
+  // 最畅销 & 最赚钱排行榜计算
   const productMap = new Map(products.map((p) => [p.id, p]));
   const salesStatsMap = new Map();
 
@@ -609,7 +830,6 @@ export default function App() {
         )
       : 1;
 
-  // 在库但历史出货为 0 的滞销货品
   const allTimeSoldIds = new Set(
     logs.filter((l) => l.type === "out" && l.productId).map((l) => l.productId)
   );
@@ -1056,7 +1276,6 @@ export default function App() {
         {/* 标签 3：日期账单 + 最畅销/最赚钱榜单 */}
         {tab === "bills" && (
           <div>
-            {/* 🏆 畅销 & 利润排行榜卡片 */}
             <section className="ranking-section" aria-label="最畅销排行榜">
               <div className="ranking-header">
                 <div className="ranking-title-group">
@@ -1188,7 +1407,6 @@ export default function App() {
               )}
             </section>
 
-            {/* 每日账单卡片网格 */}
             <div className="bills-grid">
               {bills.length === 0 ? (
                 <div className="empty-card" style={{ gridColumn: "1 / -1" }}>
@@ -1274,18 +1492,28 @@ export default function App() {
                                   <strong>{dl.type === "in" ? `+${dl.quantity}` : `-${dl.quantity}`}</strong>{" "}
                                   {dl.productName}
                                 </span>
-                                <span
-                                  className={
-                                    dl.type === "in"
-                                      ? "log-amount-text--in"
-                                      : "log-amount-text--out"
-                                  }
-                                  style={{ fontWeight: 800 }}
-                                >
-                                  {dl.amount != null
-                                    ? `${dl.type === "in" ? "进" : "出"} ${formatMoney(dl.amount)}`
-                                    : dl.note || "-"}
-                                </span>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                  <span
+                                    className={
+                                      dl.type === "in"
+                                        ? "log-amount-text--in"
+                                        : "log-amount-text--out"
+                                    }
+                                    style={{ fontWeight: 800 }}
+                                  >
+                                    {dl.amount != null
+                                      ? `${dl.type === "in" ? "进" : "出"} ${formatMoney(dl.amount)}`
+                                      : dl.note || "-"}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditLogModal(dl)}
+                                    className="log-mini-btn"
+                                    style={{ padding: "2px 8px", fontSize: 11 }}
+                                  >
+                                    ✎ 改
+                                  </button>
+                                </div>
                               </div>
                             ))
                           )}
@@ -1299,7 +1527,7 @@ export default function App() {
           </div>
         )}
 
-        {/* 标签 4：进出货流水 */}
+        {/* 标签 4：进出货流水（支持每条记录「✎ 改错 / 🗑 撤销」） */}
         {tab === "logs" && (
           <div>
             <div className="log-filter-bar">
@@ -1371,6 +1599,16 @@ export default function App() {
                           </span>
                         )}
                         <span>备注：{log.note || "-"}</span>
+                      </div>
+
+                      <div className="log-actions-bar">
+                        <button
+                          type="button"
+                          onClick={() => openEditLogModal(log)}
+                          className="log-mini-btn"
+                        >
+                          ✎ 记错了修改
+                        </button>
                       </div>
                     </article>
                   );
@@ -1607,6 +1845,154 @@ export default function App() {
                   : activeAction.type === "in"
                   ? "确认进货入库"
                   : "确认出货售出"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 修改 / 撤销误记流水弹窗 */}
+      {editingLog && (
+        <div
+          className="modal-overlay"
+          onClick={() => setEditingLog(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="修改进出货流水"
+        >
+          <form
+            onSubmit={handleSaveEditLog}
+            onClick={(e) => e.stopPropagation()}
+            className="modal-sheet"
+          >
+            <div className="sheet-handle" aria-hidden="true" />
+            <h3 className="section-heading">✎ 修改或撤销误记流水</h3>
+
+            <div className="sheet-product-banner">
+              <div className="sheet-product-title">
+                <span>
+                  {getCategoryEmoji(editingLog.category)} {editingLog.productName}
+                </span>
+                <span className="stock-chip">📅 {editingLog.dateKey || "-"}</span>
+              </div>
+              <div className="empty-desc" style={{ marginTop: 4 }}>
+                原记录：{editingLog.type === "in" ? "进货 +" : "出货 -"}
+                {editingLog.quantity} 件
+                {editingLog.amount != null ? `（金额 ${formatMoney(editingLog.amount)}）` : ""}
+                ，保存后将自动重算当前库存与当日账单。
+              </div>
+            </div>
+
+            <div className="mode-switch">
+              <button
+                type="button"
+                onClick={() => setEditLogType("in")}
+                className={`mode-switch-btn ${editLogType === "in" ? "is-in" : ""}`}
+              >
+                📥 进货入库
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditLogType("out")}
+                className={`mode-switch-btn ${editLogType === "out" ? "is-out" : ""}`}
+              >
+                📤 出货售出
+              </button>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="edit-log-qty">
+                正确数量 *
+              </label>
+              <input
+                id="edit-log-qty"
+                type="number"
+                min="1"
+                value={editLogQty}
+                onChange={(e) => updateEditLogQty(e.target.value)}
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="field-row-2">
+              <div className="field-group">
+                <label className="field-label" htmlFor="edit-log-price">
+                  正确单价
+                </label>
+                <input
+                  id="edit-log-price"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editLogUnitPrice}
+                  onChange={(e) => handleEditLogPriceChange(e.target.value)}
+                  placeholder="选填"
+                  className="cute-input cute-input--box"
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="edit-log-amt">
+                  正确总金额
+                </label>
+                <input
+                  id="edit-log-amt"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editLogAmount}
+                  onChange={(e) => setEditLogAmount(e.target.value)}
+                  placeholder="自动或手填"
+                  className="cute-input cute-input--box"
+                />
+              </div>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="edit-log-note">
+                备注
+              </label>
+              <input
+                id="edit-log-note"
+                type="text"
+                value={editLogNote}
+                onChange={(e) => setEditLogNote(e.target.value)}
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="modal-footer-btns">
+              <button
+                type="button"
+                onClick={() => setEditingLog(null)}
+                className="btn-soft-cancel"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="primary-cute-btn"
+                style={{ flex: 1.5 }}
+              >
+                {submitting ? "冲正重算中..." : "保存并重算库存/账单"}
+              </button>
+            </div>
+
+            <div className="danger-zone">
+              <span className="empty-desc">整笔完全记错了？可直接撤销删除并退回库存</span>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  if (!confirmDeleteLog) {
+                    setConfirmDeleteLog(true);
+                  } else {
+                    handleRevertAndDeleteLog(editingLog);
+                  }
+                }}
+                className="btn-soft-danger"
+              >
+                {confirmDeleteLog ? "再次点击确认撤销" : "🗑 撤销此笔记录"}
               </button>
             </div>
           </form>
