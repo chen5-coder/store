@@ -14,6 +14,7 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebase";
 import "./App.css";
+import "./App.polish.css";
 
 const CATEGORIES = ["零食", "饮料", "日用品", "其他"];
 
@@ -80,6 +81,59 @@ function getCategoryEmoji(cat) {
   return (CATEGORY_META[cat] || CATEGORY_META["其他"]).emoji;
 }
 
+function fileToThumb(file, size = 400) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const ratio = Math.min(1, size / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * ratio);
+      c.height = Math.round(img.height * ratio);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.78));
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+function PhotoPicker({ value, emoji, onChange }) {
+  const pick = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      onChange(await fileToThumb(f));
+    } catch {
+      /* ignore */
+    }
+    e.target.value = "";
+  };
+  return (
+    <div className="photo-picker">
+      <div className="photo-preview">
+        {value ? <img src={value} alt="货品照片" /> : emoji}
+      </div>
+      <div className="photo-actions">
+        <label className="photo-btn">
+          📷 {value ? "换一张" : "拍照 / 选图"}
+          <input type="file" accept="image/*" onChange={pick} />
+        </label>
+        {value && (
+          <button
+            type="button"
+            className="photo-btn photo-btn--ghost"
+            onClick={() => onChange("")}
+          >
+            移除
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [products, setProducts] = useState([]);
   const [logs, setLogs] = useState([]);
@@ -109,6 +163,7 @@ export default function App() {
 
   // 新增货品表单状态
   const [name, setName] = useState("");
+  const [image, setImage] = useState(""); // 建档照片
   const [category, setCategory] = useState("饮料");
   const [stock, setStock] = useState("");
   const [minStock, setMinStock] = useState("5");
@@ -127,6 +182,7 @@ export default function App() {
   // 编辑 / 删除货品弹窗状态
   const [editingProduct, setEditingProduct] = useState(null);
   const [editName, setEditName] = useState("");
+  const [editImage, setEditImage] = useState(""); // 编辑照片
   const [editCategory, setEditCategory] = useState("其他");
   const [editMinStock, setEditMinStock] = useState("5");
   const [editCostPrice, setEditCostPrice] = useState("");
@@ -215,7 +271,14 @@ export default function App() {
         }
         showTip(`已加入结账袋：${product.name}（共 ${existing.qty + 1} 件）`);
         return prev.map((c) =>
-          c.productId === product.id ? { ...c, qty: c.qty + 1, maxStock: available } : c
+          c.productId === product.id
+            ? {
+                ...c,
+                qty: c.qty + 1,
+                maxStock: available,
+                image: product.imageUrl || c.image || null,
+              }
+            : c
         );
       }
 
@@ -230,6 +293,7 @@ export default function App() {
           productId: product.id,
           name: product.name,
           category: product.category || "其他",
+          image: product.imageUrl || null,
           maxStock: available,
           qty: 1,
           unitPrice: defaultSell,
@@ -511,6 +575,7 @@ export default function App() {
   const openEditModal = (product) => {
     setEditingProduct(product);
     setEditName(product.name || "");
+    setEditImage(product.imageUrl || "");
     setEditCategory(CATEGORIES.includes(product.category) ? product.category : "其他");
     setEditMinStock(String(product.minStock ?? 5));
     setEditCostPrice(product.costPrice != null ? String(product.costPrice) : "");
@@ -548,6 +613,7 @@ export default function App() {
     try {
       await updateDoc(doc(db, "products", editingProduct.id), {
         name: cleanName,
+        imageUrl: editImage || null,
         category: editCategory,
         minStock: threshold,
         costPrice: parsedCost,
@@ -862,6 +928,7 @@ export default function App() {
       const newProductRef = doc(collection(db, "products"));
       batch.set(newProductRef, {
         name: cleanName,
+        imageUrl: image || null,
         category,
         stock: initStock,
         minStock: Number.isNaN(threshold) || threshold < 0 ? 5 : threshold,
@@ -906,6 +973,7 @@ export default function App() {
       await batch.commit();
 
       setName("");
+      setImage("");
       setCategory("饮料");
       setStock("");
       setMinStock("5");
@@ -1085,9 +1153,13 @@ export default function App() {
       }
       if (sortBy === "highMargin") {
         const marginA =
-          a.sellPrice != null && a.costPrice != null ? Number(a.sellPrice) - Number(a.costPrice) : -Infinity;
+          a.sellPrice != null && a.costPrice != null
+            ? Number(a.sellPrice) - Number(a.costPrice)
+            : -Infinity;
         const marginB =
-          b.sellPrice != null && b.costPrice != null ? Number(b.sellPrice) - Number(b.costPrice) : -Infinity;
+          b.sellPrice != null && b.costPrice != null
+            ? Number(b.sellPrice) - Number(b.costPrice)
+            : -Infinity;
         return marginB - marginA;
       }
       return 0;
@@ -1121,10 +1193,7 @@ export default function App() {
     };
   });
 
-  const maxTrendVal = Math.max(
-    10,
-    ...trend7Days.map((d) => Math.max(d.outAmt, d.inAmt))
-  );
+  const maxTrendVal = Math.max(10, ...trend7Days.map((d) => Math.max(d.outAmt, d.inAmt)));
   const week7OutTotal = trend7Days.reduce((s, d) => s + d.outAmt, 0);
   const week7InTotal = trend7Days.reduce((s, d) => s + d.inAmt, 0);
   const week7NetTotal = week7OutTotal - week7InTotal;
@@ -1179,10 +1248,7 @@ export default function App() {
 
   const topRankValue =
     rankedItems.length > 0
-      ? Math.max(
-          1,
-          rankMetric === "qty" ? rankedItems[0].totalQty : rankedItems[0].totalProfit
-        )
+      ? Math.max(1, rankMetric === "qty" ? rankedItems[0].totalQty : rankedItems[0].totalProfit)
       : 1;
 
   const allTimeSoldIds = new Set(
@@ -1229,8 +1295,20 @@ export default function App() {
           <div className="brand-wrap">
             <div className="brand-mascot" aria-hidden="true">
               <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-                <path d="M5 14C5 10.6863 7.68629 8 11 8H21C24.3137 8 27 10.6863 27 14V15H5V14Z" fill="#FF8FB1" />
-                <rect x="7" y="15" width="18" height="11" rx="3.5" fill="#FFFDF9" stroke="#D94F78" strokeWidth="2" />
+                <path
+                  d="M5 14C5 10.6863 7.68629 8 11 8H21C24.3137 8 27 10.6863 27 14V15H5V14Z"
+                  fill="#FF8FB1"
+                />
+                <rect
+                  x="7"
+                  y="15"
+                  width="18"
+                  height="11"
+                  rx="3.5"
+                  fill="#FFFDF9"
+                  stroke="#D94F78"
+                  strokeWidth="2"
+                />
                 <path d="M12 20H20" stroke="#57C99F" strokeWidth="2.4" strokeLinecap="round" />
                 <circle cx="16" cy="6" r="2.5" fill="#FFD166" />
               </svg>
@@ -1420,7 +1498,20 @@ export default function App() {
                       key={item.id}
                       className={`product-card ${isLow ? "product-card--low" : ""}`}
                     >
-                      <div>
+                      <div className={`product-media product-media--${itemCat}`}>
+                        {item.imageUrl ? (
+                          <img src={item.imageUrl} alt={item.name} loading="lazy" />
+                        ) : (
+                          <div className="product-media-ph">{getCategoryEmoji(itemCat)}</div>
+                        )}
+                        {isLow && (
+                          <span className="media-flag">
+                            {currentStock === 0 ? "已售罄" : "快缺货"}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="product-info">
                         <div className="product-card-top">
                           <div className="product-title-area">
                             <div className="product-name-row">
@@ -1471,7 +1562,9 @@ export default function App() {
                                   ? "stock-bar-fill--low"
                                   : ""
                               }`}
-                              style={{ width: `${currentStock === 0 ? 100 : Math.max(8, fillPercent)}%` }}
+                              style={{
+                                width: `${currentStock === 0 ? 100 : Math.max(8, fillPercent)}%`,
+                              }}
                             />
                           </div>
                         </div>
@@ -1485,7 +1578,10 @@ export default function App() {
                           </span>
                           {unitMargin !== null && (
                             <span className="price-tag price-tag--margin">
-                              赚 {unitMargin >= 0 ? `+${formatMoney(unitMargin)}` : formatMoney(unitMargin)}
+                              赚{" "}
+                              {unitMargin >= 0
+                                ? `+${formatMoney(unitMargin)}`
+                                : formatMoney(unitMargin)}
                             </span>
                           )}
                         </div>
@@ -1545,6 +1641,11 @@ export default function App() {
                 onChange={(e) => setName(e.target.value)}
                 className="cute-input cute-input--box"
               />
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">货品照片（选填）</span>
+              <PhotoPicker value={image} emoji={getCategoryEmoji(category)} onChange={setImage} />
             </div>
 
             <div className="field-group">
@@ -1678,7 +1779,9 @@ export default function App() {
               <div className="trend-header">
                 <div className="trend-title-wrap">
                   <h2 className="trend-title">📊 近 7 日收支走势图</h2>
-                  <span className="trend-subtitle">点击任意柱子查看当天明细（支持补录历史日期自动汇总）</span>
+                  <span className="trend-subtitle">
+                    点击任意柱子查看当天明细（支持补录历史日期自动汇总）
+                  </span>
                 </div>
               </div>
 
@@ -1979,7 +2082,10 @@ export default function App() {
                             netCashflow >= 0 ? "net-pill--pos" : "net-pill--neg"
                           }`}
                         >
-                          净收支 {netCashflow >= 0 ? `+${formatMoney(netCashflow)}` : formatMoney(netCashflow)}
+                          净收支{" "}
+                          {netCashflow >= 0
+                            ? `+${formatMoney(netCashflow)}`
+                            : formatMoney(netCashflow)}
                         </span>
                         <button
                           type="button"
@@ -2000,7 +2106,9 @@ export default function App() {
                             dayLogs.map((dl) => (
                               <div key={dl.id} className="mini-log-row">
                                 <span>
-                                  <strong>{dl.type === "in" ? `+${dl.quantity}` : `-${dl.quantity}`}</strong>{" "}
+                                  <strong>
+                                    {dl.type === "in" ? `+${dl.quantity}` : `-${dl.quantity}`}
+                                  </strong>{" "}
                                   {dl.productName}
                                 </span>
                                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -2063,7 +2171,9 @@ export default function App() {
               <div className="empty-card">
                 <div className="empty-emoji">📝</div>
                 <div className="empty-title">暂无进出货流水</div>
-                <div className="empty-desc">去库存页点「+ 进货」「- 出货」或「🛒 加袋」即可生成记录。</div>
+                <div className="empty-desc">
+                  去库存页点「+ 进货」「- 出货」或「🛒 加袋」即可生成记录。
+                </div>
               </div>
             ) : (
               <div className="card-stack">
@@ -2146,11 +2256,7 @@ export default function App() {
             <span className="floating-cart-badge">🛒 {cartTotalQty} 件</span>
             <span className="floating-cart-total">合计 {formatMoney(cartTotalAmount)}</span>
           </div>
-          <button
-            type="button"
-            onClick={openCartDrawer}
-            className="floating-cart-btn"
-          >
+          <button type="button" onClick={openCartDrawer} className="floating-cart-btn">
             去结账出小票 →
           </button>
         </div>
@@ -2203,50 +2309,83 @@ export default function App() {
             </div>
 
             <div className="cart-items-list">
-              {cart.map((c) => (
-                <div key={c.productId} className="cart-row">
-                  <div className="cart-row-top">
-                    <span style={{ fontWeight: 800, fontSize: 14 }}>
-                      {getCategoryEmoji(c.category)} {c.name}
-                    </span>
-                    <span style={{ fontWeight: 900, color: "var(--macaron-peach-deep)" }}>
-                      {formatMoney(c.qty * Number(c.unitPrice || 0))}
-                    </span>
-                  </div>
-
-                  <div className="cart-row-controls">
-                    <div className="mini-stepper">
-                      <button
-                        type="button"
-                        onClick={() => updateCartItemQty(c.productId, -1)}
-                        className="mini-step-btn"
-                      >
-                        −
-                      </button>
-                      <strong style={{ minWidth: 22, textAlign: "center" }}>{c.qty}</strong>
-                      <button
-                        type="button"
-                        onClick={() => updateCartItemQty(c.productId, 1)}
-                        className="mini-step-btn"
-                      >
-                        +
-                      </button>
+              {cart.map((c) => {
+                const thumbUrl =
+                  c.image || products.find((p) => p.id === c.productId)?.imageUrl || null;
+                return (
+                  <div key={c.productId} className="cart-row">
+                    <div className="cart-row-top">
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        {thumbUrl ? (
+                          <img
+                            src={thumbUrl}
+                            alt={c.name}
+                            style={{
+                              width: 32,
+                              height: 32,
+                              borderRadius: 8,
+                              objectFit: "cover",
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : (
+                          <span
+                            style={{
+                              width: 32,
+                              height: 32,
+                              borderRadius: 8,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              background: "rgba(255, 255, 255, 0.7)",
+                              fontSize: 16,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {getCategoryEmoji(c.category)}
+                          </span>
+                        )}
+                        <span style={{ fontWeight: 800, fontSize: 14 }}>{c.name}</span>
+                      </div>
+                      <span style={{ fontWeight: 900, color: "var(--macaron-peach-deep)" }}>
+                        {formatMoney(c.qty * Number(c.unitPrice || 0))}
+                      </span>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
-                      <span style={{ color: "var(--ink-secondary)" }}>单价</span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={c.unitPrice}
-                        onChange={(e) => updateCartItemPrice(c.productId, e.target.value)}
-                        className="mini-price-input"
-                      />
+                    <div className="cart-row-controls">
+                      <div className="mini-stepper">
+                        <button
+                          type="button"
+                          onClick={() => updateCartItemQty(c.productId, -1)}
+                          className="mini-step-btn"
+                        >
+                          −
+                        </button>
+                        <strong style={{ minWidth: 22, textAlign: "center" }}>{c.qty}</strong>
+                        <button
+                          type="button"
+                          onClick={() => updateCartItemQty(c.productId, 1)}
+                          className="mini-step-btn"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+                        <span style={{ color: "var(--ink-secondary)" }}>单价</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={c.unitPrice}
+                          onChange={(e) => updateCartItemPrice(c.productId, e.target.value)}
+                          className="mini-price-input"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="field-group">
@@ -2375,9 +2514,7 @@ export default function App() {
                 <span className="receipt-total-label">
                   合计（共 {activeReceipt.totalQty} 件）
                 </span>
-                <span className="receipt-total-val">
-                  {formatMoney(activeReceipt.totalAmount)}
-                </span>
+                <span className="receipt-total-val">{formatMoney(activeReceipt.totalAmount)}</span>
               </div>
 
               <div className="receipt-footer-note">
@@ -2637,9 +2774,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={submitting}
-                className={
-                  activeAction.type === "in" ? "btn-confirm-in" : "btn-confirm-out"
-                }
+                className={activeAction.type === "in" ? "btn-confirm-in" : "btn-confirm-out"}
               >
                 {submitting
                   ? "提交中..."
@@ -2842,6 +2977,15 @@ export default function App() {
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">货品照片（选填）</span>
+              <PhotoPicker
+                value={editImage}
+                emoji={getCategoryEmoji(editCategory)}
+                onChange={setEditImage}
               />
             </div>
 
