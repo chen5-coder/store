@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   collection,
-  addDoc,
   updateDoc,
   deleteDoc,
   setDoc,
@@ -11,6 +10,7 @@ import {
   orderBy,
   increment,
   serverTimestamp,
+  writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import "./App.css";
@@ -55,11 +55,16 @@ export default function App() {
   const [tab, setTab] = useState("stock"); // "stock" | "add" | "bills" | "logs"
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("全部");
+  const [sortBy, setSortBy] = useState("newest"); // "newest" | "lowFirst" | "highMargin"
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [logTypeFilter, setLogTypeFilter] = useState("all"); // "all" | "in" | "out"
   const [expandedBillId, setExpandedBillId] = useState(null);
 
-  // 新增货品表单状态（进货价与出货价分开建档）
+  // 排行榜切换状态
+  const [rankMetric, setRankMetric] = useState("qty"); // "qty" | "profit"
+  const [rankScope, setRankScope] = useState("all"); // "all" | "today"
+
+  // 新增货品表单状态
   const [name, setName] = useState("");
   const [category, setCategory] = useState("饮料");
   const [stock, setStock] = useState("");
@@ -68,7 +73,7 @@ export default function App() {
   const [sellPrice, setSellPrice] = useState("");
 
   // 进货 / 出货分开计价弹窗状态
-  const [activeAction, setActiveAction] = useState(null); // { product, type: "in" | "out" }
+  const [activeAction, setActiveAction] = useState(null);
   const [qtyInput, setQtyInput] = useState("1");
   const [unitPriceInput, setUnitPriceInput] = useState("");
   const [totalAmountInput, setTotalAmountInput] = useState("");
@@ -83,6 +88,15 @@ export default function App() {
   const [editSellPrice, setEditSellPrice] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // 修改 / 撤销流水（记错了改错）弹窗状态
+  const [editingLog, setEditingLog] = useState(null);
+  const [editLogType, setEditLogType] = useState("out"); // "in" | "out"
+  const [editLogQty, setEditLogQty] = useState("1");
+  const [editLogUnitPrice, setEditLogUnitPrice] = useState("");
+  const [editLogAmount, setEditLogAmount] = useState("");
+  const [editLogNote, setEditLogNote] = useState("");
+  const [confirmDeleteLog, setConfirmDeleteLog] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const tipTimerRef = useRef(null);
@@ -95,10 +109,10 @@ export default function App() {
     tipTimerRef.current = setTimeout(() => {
       setMessage("");
       tipTimerRef.current = null;
-    }, 2800);
+    }, 3000);
   };
 
-  // 同一天打开多次也只保证存在 1 条当天账单（以 YYYY-MM-DD 为文档 ID）
+  // 确保当日唯一账单存在
   const ensureDailyBill = async (dateKey = getLocalDateKey()) => {
     const billRef = doc(db, "daily_bills", dateKey);
     await setDoc(
@@ -147,7 +161,6 @@ export default function App() {
     setTotalAmountInput(hasValidPrice ? (qtyValue * defaultPrice).toFixed(2) : "");
   };
 
-  // 打开进出货分开计价面板：进货带进货价，出货带出货价
   const openStockModal = (product, type) => {
     const initialQty = 1;
     setActiveAction({ product, type });
@@ -203,7 +216,6 @@ export default function App() {
     }
   };
 
-  // 打开编辑货品面板
   const openEditModal = (product) => {
     setEditingProduct(product);
     setEditName(product.name || "");
@@ -282,6 +294,220 @@ export default function App() {
     }
   };
 
+  // =========================================================
+  // 打开「修改记错的流水」弹窗
+  // =========================================================
+  const openEditLogModal = (log) => {
+    setEditingLog(log);
+    setEditLogType(log.type === "in" ? "in" : "out");
+    setEditLogQty(String(log.quantity || 1));
+    setEditLogUnitPrice(log.unitPrice != null ? String(log.unitPrice) : "");
+    setEditLogAmount(log.amount != null ? String(log.amount) : "");
+    setEditLogNote(log.note || "");
+    setConfirmDeleteLog(false);
+  };
+
+  const updateEditLogQty = (val) => {
+    setEditLogQty(val);
+    const q = Number(val);
+    const p = Number(editLogUnitPrice);
+    if (
+      Number.isInteger(q) &&
+      q > 0 &&
+      editLogUnitPrice.trim() !== "" &&
+      !Number.isNaN(p) &&
+      p >= 0
+    ) {
+      setEditLogAmount((q * p).toFixed(2));
+    }
+  };
+
+  const handleEditLogPriceChange = (val) => {
+    setEditLogUnitPrice(val);
+    const q = Number(editLogQty);
+    const p = Number(val);
+    if (val.trim() === "") {
+      setEditLogAmount("");
+      return;
+    }
+    if (Number.isInteger(q) && q > 0 && !Number.isNaN(p) && p >= 0) {
+      setEditLogAmount((q * p).toFixed(2));
+    }
+  };
+
+  // 保存修改后的流水（自动冲正旧库存/旧账单，再写入新库存/新账单）
+  const handleSaveEditLog = async (e) => {
+    e.preventDefault();
+    if (!editingLog) return;
+
+    const newQty = Number(editLogQty);
+    const newUnitPrice = editLogUnitPrice.trim() === "" ? null : Number(editLogUnitPrice);
+    const newAmount = editLogAmount.trim() === "" ? 0 : Number(editLogAmount);
+
+    if (!Number.isInteger(newQty) || newQty <= 0) {
+      showTip("数量必须是大于 0 的整数");
+      return;
+    }
+    if (newUnitPrice !== null && (Number.isNaN(newUnitPrice) || newUnitPrice < 0)) {
+      showTip("单价不能为负数");
+      return;
+    }
+    if (Number.isNaN(newAmount) || newAmount < 0) {
+      showTip("金额不能为负数");
+      return;
+    }
+
+    const oldQty = Number(editingLog.quantity || 0);
+    const oldAmount = Number(editingLog.amount || 0);
+    const oldType = editingLog.type === "in" ? "in" : "out";
+    const linkedProduct = editingLog.productId
+      ? products.find((p) => p.id === editingLog.productId)
+      : null;
+
+    // 撤销旧操作后的库存变化：旧进货要减掉，旧出货要加回
+    const revertStockDelta = oldType === "in" ? -oldQty : oldQty;
+    // 应用新操作后的库存变化：新进货要加上，新出货要减掉
+    const applyStockDelta = editLogType === "in" ? newQty : -newQty;
+    const netStockDelta = revertStockDelta + applyStockDelta;
+
+    if (linkedProduct && Number(linkedProduct.stock || 0) + netStockDelta < 0) {
+      showTip(
+        `库存不足以按此修改扣减！改后库存将变为 ${
+          Number(linkedProduct.stock || 0) + netStockDelta
+        }`
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const batch = writeBatch(db);
+      const roundedNewAmt = Number(newAmount.toFixed(2));
+
+      // 1. 更新流水本身
+      batch.update(doc(db, "stock_logs", editingLog.id), {
+        type: editLogType,
+        quantity: newQty,
+        unitPrice: newUnitPrice,
+        amount: editLogAmount.trim() === "" ? null : roundedNewAmt,
+        note: editLogNote.trim() || (editLogType === "in" ? "进货补库" : "出货/售出"),
+        updatedAt: serverTimestamp(),
+      });
+
+      // 2. 如果关联货品还在库中，净调整库存
+      if (linkedProduct && netStockDelta !== 0) {
+        batch.update(doc(db, "products", linkedProduct.id), {
+          stock: increment(netStockDelta),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // 3. 冲正对应日期账单的旧金额/件数，并加上新金额/件数
+      const billDateKey = editingLog.dateKey || getLocalDateKey();
+      const billPatch = { updatedAt: serverTimestamp() };
+
+      if (oldType === editLogType) {
+        const diffQty = newQty - oldQty;
+        const diffAmt = Number((roundedNewAmt - oldAmount).toFixed(2));
+        if (editLogType === "in") {
+          billPatch.inCount = increment(diffQty);
+          billPatch.inAmount = increment(diffAmt);
+        } else {
+          billPatch.outCount = increment(diffQty);
+          billPatch.outAmount = increment(diffAmt);
+        }
+      } else {
+        // 如果连「进货/出货」方向都改了，两头分别加减
+        if (oldType === "in") {
+          billPatch.inCount = increment(-oldQty);
+          billPatch.inAmount = increment(-oldAmount);
+          billPatch.outCount = increment(newQty);
+          billPatch.outAmount = increment(roundedNewAmt);
+        } else {
+          billPatch.outCount = increment(-oldQty);
+          billPatch.outAmount = increment(-oldAmount);
+          billPatch.inCount = increment(newQty);
+          billPatch.inAmount = increment(roundedNewAmt);
+        }
+      }
+
+      batch.set(doc(db, "daily_bills", billDateKey), billPatch, { merge: true });
+
+      await batch.commit();
+      setEditingLog(null);
+      showTip(`已修正记录并自动重算库存与账单（${editingLog.productName}）`);
+    } catch (err) {
+      console.error(err);
+      showTip("修改记录失败，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 彻底撤销并删除一条误记的流水（自动退回库存 + 扣回账单）
+  const handleRevertAndDeleteLog = async (targetLog) => {
+    if (!targetLog) return;
+
+    const oldQty = Number(targetLog.quantity || 0);
+    const oldAmount = Number(targetLog.amount || 0);
+    const oldType = targetLog.type === "in" ? "in" : "out";
+    const linkedProduct = targetLog.productId
+      ? products.find((p) => p.id === targetLog.productId)
+      : null;
+
+    const revertStockDelta = oldType === "in" ? -oldQty : oldQty;
+
+    if (linkedProduct && Number(linkedProduct.stock || 0) + revertStockDelta < 0) {
+      showTip("当前剩余库存不足，无法直接撤销该笔入库记录");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const batch = writeBatch(db);
+
+      // 1. 删除该条错账流水
+      batch.delete(doc(db, "stock_logs", targetLog.id));
+
+      // 2. 退回库存
+      if (linkedProduct && revertStockDelta !== 0) {
+        batch.update(doc(db, "products", linkedProduct.id), {
+          stock: increment(revertStockDelta),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // 3. 退回对应日期账单的金额与笔数
+      const billDateKey = targetLog.dateKey || getLocalDateKey();
+      const billRollback =
+        oldType === "in"
+          ? {
+              inCount: increment(-oldQty),
+              inAmount: increment(-oldAmount),
+              moveCount: increment(-1),
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              outCount: increment(-oldQty),
+              outAmount: increment(-oldAmount),
+              moveCount: increment(-1),
+              updatedAt: serverTimestamp(),
+            };
+
+      batch.set(doc(db, "daily_bills", billDateKey), billRollback, { merge: true });
+
+      await batch.commit();
+      setEditingLog(null);
+      setConfirmDeleteLog(false);
+      showTip(`已撤销该笔记录，库存与账单已自动还原`);
+    } catch (err) {
+      console.error(err);
+      showTip("撤销失败，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   // 新增货品
   const handleAddProduct = async (e) => {
     e.preventDefault();
@@ -307,7 +533,10 @@ export default function App() {
     setSubmitting(true);
     try {
       const todayKey = getLocalDateKey();
-      const docRef = await addDoc(collection(db, "products"), {
+      const batch = writeBatch(db);
+
+      const newProductRef = doc(collection(db, "products"));
+      batch.set(newProductRef, {
         name: cleanName,
         category,
         stock: initStock,
@@ -322,8 +551,9 @@ export default function App() {
         initStock > 0 && parsedCost !== null ? Number((initStock * parsedCost).toFixed(2)) : 0;
 
       if (initStock > 0) {
-        await addDoc(collection(db, "stock_logs"), {
-          productId: docRef.id,
+        const newLogRef = doc(collection(db, "stock_logs"));
+        batch.set(newLogRef, {
+          productId: newProductRef.id,
           productName: cleanName,
           category,
           type: "in",
@@ -336,8 +566,9 @@ export default function App() {
         });
       }
 
-      await setDoc(
-        doc(db, "daily_bills", todayKey),
+      const billRef = doc(db, "daily_bills", todayKey);
+      batch.set(
+        billRef,
         {
           dateKey: todayKey,
           inCount: increment(initStock > 0 ? initStock : 0),
@@ -347,6 +578,8 @@ export default function App() {
         },
         { merge: true }
       );
+
+      await batch.commit();
 
       setName("");
       setCategory("饮料");
@@ -365,7 +598,7 @@ export default function App() {
     }
   };
 
-  // 确认进货 / 出货（单条流水 + 各自价格 + 更新库存 + 累加当天唯一账单）
+  // 确认进货 / 出货
   const handleConfirmStockMove = async (e) => {
     e.preventDefault();
     if (!activeAction) return;
@@ -399,6 +632,8 @@ export default function App() {
       const delta = type === "in" ? qty : -qty;
       const roundedAmount = Number(parsedTotalAmount.toFixed(2));
 
+      const batch = writeBatch(db);
+
       const productPatch = {
         stock: increment(delta),
         updatedAt: serverTimestamp(),
@@ -407,14 +642,14 @@ export default function App() {
         if (type === "in") productPatch.costPrice = parsedUnitPrice;
         if (type === "out") productPatch.sellPrice = parsedUnitPrice;
       }
+      batch.update(doc(db, "products", product.id), productPatch);
 
-      await updateDoc(doc(db, "products", product.id), productPatch);
-
-      await addDoc(collection(db, "stock_logs"), {
+      const newLogRef = doc(collection(db, "stock_logs"));
+      batch.set(newLogRef, {
         productId: product.id,
         productName: product.name,
         category: itemCategory,
-        type, // "in" 进货流水 | "out" 出货流水
+        type,
         quantity: qty,
         unitPrice: parsedUnitPrice,
         amount: totalAmountInput.trim() === "" ? null : roundedAmount,
@@ -439,8 +674,9 @@ export default function App() {
               moveCount: increment(1),
               updatedAt: serverTimestamp(),
             };
+      batch.set(doc(db, "daily_bills", todayKey), billUpdate, { merge: true });
 
-      await setDoc(doc(db, "daily_bills", todayKey), billUpdate, { merge: true });
+      await batch.commit();
 
       setActiveAction(null);
       setQtyInput("1");
@@ -460,7 +696,7 @@ export default function App() {
     }
   };
 
-  // 一键生成低库存补货清单（复制到剪贴板）
+  // 一键生成低库存补货清单
   const handleCopyRestockList = async () => {
     const lowItems = products.filter((p) => Number(p.stock) <= (p.minStock ?? 5));
     if (lowItems.length === 0) {
@@ -490,13 +726,18 @@ export default function App() {
     }
   };
 
-  // 统计指标（卖完归零 stock === 0 不计入在库货品）
+  // 统计指标
   const inStockProductsCount = products.filter((p) => Number(p.stock) > 0).length;
   const totalStockUnits = products.reduce(
     (sum, p) => sum + Math.max(0, Number(p.stock) || 0),
     0
   );
   const lowStockCount = products.filter((p) => Number(p.stock) <= (p.minStock ?? 5)).length;
+  const totalInventoryCostValue = products.reduce((sum, p) => {
+    const qty = Math.max(0, Number(p.stock) || 0);
+    const cost = p.costPrice != null ? Number(p.costPrice) : 0;
+    return sum + qty * (Number.isNaN(cost) ? 0 : cost);
+  }, 0);
 
   const categoryCounts = {
     全部: products.length,
@@ -506,13 +747,27 @@ export default function App() {
     其他: products.filter((p) => !CATEGORIES.slice(0, 3).includes(p.category)).length,
   };
 
-  const filteredProducts = products.filter((p) => {
-    const matchName = (p.name || "").toLowerCase().includes(search.trim().toLowerCase());
-    const matchCategory =
-      selectedCategory === "全部" ? true : (p.category || "其他") === selectedCategory;
-    const matchLow = onlyLowStock ? Number(p.stock) <= (p.minStock ?? 5) : true;
-    return matchName && matchCategory && matchLow;
-  });
+  const filteredProducts = products
+    .filter((p) => {
+      const matchName = (p.name || "").toLowerCase().includes(search.trim().toLowerCase());
+      const matchCategory =
+        selectedCategory === "全部" ? true : (p.category || "其他") === selectedCategory;
+      const matchLow = onlyLowStock ? Number(p.stock) <= (p.minStock ?? 5) : true;
+      return matchName && matchCategory && matchLow;
+    })
+    .sort((a, b) => {
+      if (sortBy === "lowFirst") {
+        return Number(a.stock || 0) - Number(b.stock || 0);
+      }
+      if (sortBy === "highMargin") {
+        const marginA =
+          a.sellPrice != null && a.costPrice != null ? Number(a.sellPrice) - Number(a.costPrice) : -Infinity;
+        const marginB =
+          b.sellPrice != null && b.costPrice != null ? Number(b.sellPrice) - Number(b.costPrice) : -Infinity;
+        return marginB - marginA;
+      }
+      return 0;
+    });
 
   const filteredLogs = logs.filter((log) =>
     logTypeFilter === "all" ? true : log.type === logTypeFilter
@@ -523,7 +778,66 @@ export default function App() {
   const todayOutAmount = Number(todayBill?.outAmount || 0);
   const todayInAmount = Number(todayBill?.inAmount || 0);
 
-  // 进/出货弹窗实时预览计算
+  // 最畅销 & 最赚钱排行榜计算
+  const productMap = new Map(products.map((p) => [p.id, p]));
+  const salesStatsMap = new Map();
+
+  logs.forEach((log) => {
+    if (log.type !== "out") return;
+    if (rankScope === "today" && log.dateKey !== todayKey) return;
+
+    const key = log.productId || log.productName || "unknown";
+    const matchedProd = log.productId ? productMap.get(log.productId) : null;
+    const qty = Number(log.quantity || 0);
+    const revenue =
+      log.amount != null
+        ? Number(log.amount)
+        : log.unitPrice != null
+        ? qty * Number(log.unitPrice)
+        : 0;
+    const unitCost = matchedProd?.costPrice != null ? Number(matchedProd.costPrice) : 0;
+    const estProfit = revenue - qty * (Number.isNaN(unitCost) ? 0 : unitCost);
+
+    const prev = salesStatsMap.get(key) || {
+      key,
+      name: matchedProd?.name || log.productName || "未命名货品",
+      category: matchedProd?.category || log.category || "其他",
+      currentStock: matchedProd ? Number(matchedProd.stock || 0) : null,
+      totalQty: 0,
+      totalRevenue: 0,
+      totalProfit: 0,
+      orderCount: 0,
+    };
+
+    prev.totalQty += qty;
+    prev.totalRevenue += revenue;
+    prev.totalProfit += estProfit;
+    prev.orderCount += 1;
+    salesStatsMap.set(key, prev);
+  });
+
+  const rankedItems = Array.from(salesStatsMap.values())
+    .sort((a, b) =>
+      rankMetric === "qty" ? b.totalQty - a.totalQty : b.totalProfit - a.totalProfit
+    )
+    .slice(0, 5);
+
+  const topRankValue =
+    rankedItems.length > 0
+      ? Math.max(
+          1,
+          rankMetric === "qty" ? rankedItems[0].totalQty : rankedItems[0].totalProfit
+        )
+      : 1;
+
+  const allTimeSoldIds = new Set(
+    logs.filter((l) => l.type === "out" && l.productId).map((l) => l.productId)
+  );
+  const zeroSalesProducts = products.filter(
+    (p) => Number(p.stock || 0) > 0 && !allTimeSoldIds.has(p.id)
+  );
+
+  // 弹窗预览
   const activeQtyNum = Number(qtyInput);
   const validQtyNum = Number.isInteger(activeQtyNum) && activeQtyNum > 0 ? activeQtyNum : 0;
   const afterStockPreview = activeAction
@@ -541,6 +855,13 @@ export default function App() {
       ? (Number(unitPriceInput) - Number(activeAction.product.costPrice)) * validQtyNum
       : null;
 
+  const navItems = [
+    { key: "stock", icon: "🧺", label: "库存" },
+    { key: "add", icon: "✨", label: "建档" },
+    { key: "bills", icon: "🧾", label: "账单" },
+    { key: "logs", icon: "📝", label: "流水" },
+  ];
+
   return (
     <div className="pastel-shell">
       <div className="bg-blob bg-blob-1" aria-hidden="true" />
@@ -552,14 +873,41 @@ export default function App() {
         <header className="cute-header">
           <div className="brand-wrap">
             <div className="brand-mascot" aria-hidden="true">
-              🧁
+              <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+                <path d="M5 14C5 10.6863 7.68629 8 11 8H21C24.3137 8 27 10.6863 27 14V15H5V14Z" fill="#FF8FB1" />
+                <rect x="7" y="15" width="18" height="11" rx="3.5" fill="#FFFDF9" stroke="#D94F78" strokeWidth="2" />
+                <path d="M12 20H20" stroke="#57C99F" strokeWidth="2.4" strokeLinecap="round" />
+                <circle cx="16" cy="6" r="2.5" fill="#FFD166" />
+              </svg>
             </div>
             <div>
-              <h1 className="brand-title">仓库进出货小本</h1>
+              <div className="brand-title-row">
+                <h1 className="brand-title">仓库进出货小本</h1>
+                <span className="live-sync-pill">
+                  <span className="live-dot" />
+                  云端实时同步
+                </span>
+              </div>
               <p className="brand-subtitle">奶油记账 · 进价售价分算更清晰</p>
             </div>
           </div>
-          <span className="today-pill">📅 {todayKey}</span>
+
+          <div className="header-right-tools">
+            <nav className="desktop-nav" aria-label="桌面主导航">
+              {navItems.map((n) => (
+                <button
+                  key={n.key}
+                  type="button"
+                  onClick={() => setTab(n.key)}
+                  className={`desktop-nav-btn ${tab === n.key ? "is-active" : ""}`}
+                >
+                  <span>{n.icon}</span>
+                  <span>{n.label}</span>
+                </button>
+              ))}
+            </nav>
+            <span className="today-pill">📅 {todayKey}</span>
+          </div>
         </header>
 
         {/* 轻提示 Toast */}
@@ -570,7 +918,7 @@ export default function App() {
           </div>
         )}
 
-        {/* 顶部马卡龙汇总三联卡 */}
+        {/* 顶部马卡龙汇总看板 */}
         <section className="summary-grid" aria-label="库存与今日汇总">
           <div className="summary-card summary-card--lemon">
             <div className="summary-label">🧺 在库货品</div>
@@ -606,6 +954,12 @@ export default function App() {
             <div className="summary-value">{formatMoney(todayOutAmount)}</div>
             <div className="summary-sub">进货 {formatMoney(todayInAmount)}</div>
           </button>
+
+          <div className="summary-card summary-card--lavender">
+            <div className="summary-label">🏷️ 在库成本估值</div>
+            <div className="summary-value">{formatMoney(totalInventoryCostValue)}</div>
+            <div className="summary-sub">按当前库存 × 进货单价估算</div>
+          </div>
         </section>
 
         {/* 标签 1：库存清单 */}
@@ -626,48 +980,61 @@ export default function App() {
               </div>
             )}
 
-            <div className="search-row">
-              <div className="search-input-wrap">
-                <span className="search-icon" aria-hidden="true">
-                  🔍
-                </span>
-                <input
-                  type="text"
-                  placeholder="搜一搜货品名称..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="cute-input cute-input--search"
-                />
-              </div>
-              {onlyLowStock && (
-                <button
-                  type="button"
-                  onClick={() => setOnlyLowStock(false)}
-                  className="filter-reset-btn"
-                >
-                  看全部
-                </button>
-              )}
-            </div>
+            <div className="toolbar-wrap">
+              <div className="search-row">
+                <div className="search-input-wrap">
+                  <span className="search-icon" aria-hidden="true">
+                    🔍
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="搜一搜货品名称..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="cute-input cute-input--search"
+                  />
+                </div>
 
-            {/* 分类胶囊标签 */}
-            <div className="category-pills" role="tablist" aria-label="货架分类筛选">
-              {["全部", ...CATEGORIES].map((cat) => {
-                const active = selectedCategory === cat;
-                return (
+                <select
+                  aria-label="排序方式"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="sort-select"
+                >
+                  <option value="newest">最新建档</option>
+                  <option value="lowFirst">库存从少到多</option>
+                  <option value="highMargin">单件毛利最高</option>
+                </select>
+
+                {onlyLowStock && (
                   <button
-                    key={cat}
                     type="button"
-                    data-cat={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`cat-pill ${active ? "is-active" : ""}`}
+                    onClick={() => setOnlyLowStock(false)}
+                    className="filter-reset-btn"
                   >
-                    <span>{getCategoryEmoji(cat)}</span>
-                    <span>{cat}</span>
-                    <span className="cat-pill-count">{categoryCounts[cat] ?? 0}</span>
+                    看全部
                   </button>
-                );
-              })}
+                )}
+              </div>
+
+              <div className="category-pills" role="tablist" aria-label="货架分类筛选">
+                {["全部", ...CATEGORIES].map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      data-cat={cat}
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`cat-pill ${active ? "is-active" : ""}`}
+                    >
+                      <span>{getCategoryEmoji(cat)}</span>
+                      <span>{cat}</span>
+                      <span className="cat-pill-count">{categoryCounts[cat] ?? 0}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {filteredProducts.length === 0 ? (
@@ -675,61 +1042,82 @@ export default function App() {
                 <div className="empty-emoji">🫧</div>
                 <div className="empty-title">当前条件下还没有货品哦</div>
                 <div className="empty-desc">
-                  可以切换分类胶囊、清空搜索，或点下方「建档」新增货品。
+                  可以切换分类胶囊、清空搜索，或点「建档」新增货品。
                 </div>
               </div>
             ) : (
-              <div className="card-stack">
+              <div className="product-grid">
                 {filteredProducts.map((item) => {
                   const currentStock = Number(item.stock) || 0;
-                  const threshold = item.minStock ?? 5;
+                  const threshold = Number(item.minStock ?? 5);
                   const isLow = currentStock <= threshold;
                   const itemCat = CATEGORIES.includes(item.category) ? item.category : "其他";
+                  const targetFull = Math.max(threshold * 2, 10);
+                  const fillPercent = Math.min(100, Math.round((currentStock / targetFull) * 100));
+                  const unitMargin =
+                    item.sellPrice != null && item.costPrice != null
+                      ? Number(item.sellPrice) - Number(item.costPrice)
+                      : null;
 
                   return (
                     <article
                       key={item.id}
                       className={`product-card ${isLow ? "product-card--low" : ""}`}
                     >
-                      <div className="product-card-top">
-                        <div className="product-title-area">
-                          <div className="product-name-row">
-                            <span className="product-name">{item.name}</span>
-                            <span className={`badge-pill badge-cat--${itemCat}`}>
-                              {getCategoryEmoji(itemCat)} {itemCat}
-                            </span>
-                            {isLow && (
-                              <span
-                                className={`badge-pill ${
-                                  currentStock === 0 ? "badge-status--out" : "badge-status--low"
-                                }`}
-                              >
-                                {currentStock === 0 ? "已售罄" : "快缺货"}
+                      <div>
+                        <div className="product-card-top">
+                          <div className="product-title-area">
+                            <div className="product-name-row">
+                              <span className="product-name">{item.name}</span>
+                              <span className={`badge-pill badge-cat--${itemCat}`}>
+                                {getCategoryEmoji(itemCat)} {itemCat}
                               </span>
-                            )}
+                              {isLow && (
+                                <span
+                                  className={`badge-pill ${
+                                    currentStock === 0 ? "badge-status--out" : "badge-status--low"
+                                  }`}
+                                >
+                                  {currentStock === 0 ? "已售罄" : "快缺货"}
+                                </span>
+                              )}
+                            </div>
                           </div>
+
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            className="icon-edit-btn"
+                            title="编辑或删除货品"
+                            aria-label={`编辑 ${item.name}`}
+                          >
+                            ✎
+                          </button>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(item)}
-                          className="icon-edit-btn"
-                          title="编辑或删除货品"
-                          aria-label={`编辑 ${item.name}`}
-                        >
-                          ✎
-                        </button>
-                      </div>
-
-                      <div className="product-meta-row">
                         <div
-                          className={`stock-chip ${
-                            currentStock === 0 ? "stock-chip--empty" : ""
+                          className={`stock-meter-wrap ${
+                            currentStock === 0 ? "stock-meter-wrap--empty" : ""
                           }`}
                         >
-                          <span>库存</span>
-                          <strong>{currentStock}</strong>
-                          <span>（提醒线 {threshold}）</span>
+                          <div className="stock-meter-top">
+                            <span>
+                              当前库存 <strong>{currentStock}</strong> 件
+                            </span>
+                            <span>提醒线 {threshold}</span>
+                          </div>
+                          <div className="stock-bar-track">
+                            <div
+                              className={`stock-bar-fill ${
+                                currentStock === 0
+                                  ? "stock-bar-fill--out"
+                                  : isLow
+                                  ? "stock-bar-fill--low"
+                                  : ""
+                              }`}
+                              style={{ width: `${currentStock === 0 ? 100 : Math.max(8, fillPercent)}%` }}
+                            />
+                          </div>
                         </div>
 
                         <div className="price-tags-row">
@@ -739,6 +1127,11 @@ export default function App() {
                           <span className="price-tag price-tag--out">
                             售价 {item.sellPrice != null ? formatMoney(item.sellPrice) : "-"}
                           </span>
+                          {unitMargin !== null && (
+                            <span className="price-tag price-tag--margin">
+                              赚 {unitMargin >= 0 ? `+${formatMoney(unitMargin)}` : formatMoney(unitMargin)}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -790,7 +1183,7 @@ export default function App() {
 
             <div className="field-group">
               <span className="field-label">分类货架（点选胶囊）</span>
-              <div className="category-pills" style={{ marginBottom: 0 }}>
+              <div className="category-pills">
                 {CATEGORIES.map((cat) => (
                   <button
                     key={cat}
@@ -880,109 +1273,261 @@ export default function App() {
           </form>
         )}
 
-        {/* 标签 3：日期账单（每天固定 1 条，进出金额分开统计 + 净收支） */}
+        {/* 标签 3：日期账单 + 最畅销/最赚钱榜单 */}
         {tab === "bills" && (
-          <div className="card-stack">
-            {bills.length === 0 ? (
-              <div className="empty-card">
-                <div className="empty-emoji">🧾</div>
-                <div className="empty-title">暂无日期账单</div>
-                <div className="empty-desc">发生进货或出货后会自动汇总到当天唯一账单。</div>
+          <div>
+            <section className="ranking-section" aria-label="最畅销排行榜">
+              <div className="ranking-header">
+                <div className="ranking-title-group">
+                  <h2 className="ranking-title">
+                    {rankMetric === "qty" ? "🏆 最畅销货品榜" : "💎 最赚钱货品榜"}
+                  </h2>
+                </div>
+
+                <div className="ranking-controls">
+                  <div className="rank-tab-group">
+                    <button
+                      type="button"
+                      onClick={() => setRankMetric("qty")}
+                      className={`rank-tab-btn ${rankMetric === "qty" ? "is-active" : ""}`}
+                    >
+                      🔥 按销量
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRankMetric("profit")}
+                      className={`rank-tab-btn ${
+                        rankMetric === "profit" ? "is-active is-profit" : ""
+                      }`}
+                    >
+                      💰 按毛利
+                    </button>
+                  </div>
+
+                  <div className="rank-tab-group">
+                    <button
+                      type="button"
+                      onClick={() => setRankScope("all")}
+                      className={`rank-tab-btn ${rankScope === "all" ? "is-active" : ""}`}
+                    >
+                      全部累计
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRankScope("today")}
+                      className={`rank-tab-btn ${rankScope === "today" ? "is-active" : ""}`}
+                    >
+                      今日
+                    </button>
+                  </div>
+                </div>
               </div>
-            ) : (
-              bills.map((bill) => {
-                const dateLabel = bill.dateKey || bill.id;
-                const inAmt = Number(bill.inAmount || 0);
-                const outAmt = Number(bill.outAmount || 0);
-                const inQty = Number(bill.inCount || 0);
-                const outQty = Number(bill.outCount || 0);
-                const moves = Number(bill.moveCount || 0);
-                const netCashflow = outAmt - inAmt;
-                const isToday = dateLabel === todayKey;
-                const isExpanded = expandedBillId === bill.id;
-                const dayLogs = isExpanded
-                  ? logs.filter((l) => l.dateKey === dateLabel)
-                  : [];
 
-                return (
-                  <article
-                    key={bill.id}
-                    className={`bill-card ${isToday ? "bill-card--today" : ""}`}
-                  >
-                    <div className="bill-header">
-                      <div className="bill-date">
-                        <span>📅 {dateLabel}</span>
-                        {isToday && <span className="today-badge">今天</span>}
-                      </div>
-                      <span className="bill-moves-pill">共 {moves} 笔</span>
-                    </div>
+              {rankedItems.length === 0 ? (
+                <div className="empty-desc" style={{ padding: "12px 4px", textAlign: "center" }}>
+                  {rankScope === "today"
+                    ? "今天还没有出货记录哦，卖出一单就能上榜～"
+                    : "暂无出货数据，记录出货后自动生成畅销排行榜！"}
+                </div>
+              ) : (
+                <div className="ranking-list">
+                  {rankedItems.map((item, idx) => {
+                    const rankNo = idx + 1;
+                    const primaryVal =
+                      rankMetric === "qty" ? item.totalQty : Math.max(0, item.totalProfit);
+                    const barWidth = Math.max(8, Math.round((primaryVal / topRankValue) * 100));
 
-                    <div className="bill-metrics">
-                      <div className="bill-metric-box bill-metric-box--out">
-                        <div>📤 出货 {outQty} 件</div>
-                        <div className="bill-metric-amt">+{formatMoney(outAmt)}</div>
-                      </div>
-                      <div className="bill-metric-box bill-metric-box--in">
-                        <div>📥 进货 {inQty} 件</div>
-                        <div className="bill-metric-amt">-{formatMoney(inAmt)}</div>
-                      </div>
-                    </div>
-
-                    <div className="bill-footer">
-                      <span
-                        className={`net-pill ${
-                          netCashflow >= 0 ? "net-pill--pos" : "net-pill--neg"
-                        }`}
+                    return (
+                      <div
+                        key={item.key}
+                        className={`rank-item ${rankNo === 1 ? "rank-item--top1" : ""}`}
                       >
-                        净收支 {netCashflow >= 0 ? `+${formatMoney(netCashflow)}` : formatMoney(netCashflow)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedBillId((prev) => (prev === bill.id ? null : bill.id))
-                        }
-                        className="bill-expand-btn"
-                      >
-                        {isExpanded ? "收起明细 ▲" : "查看当日明细 ▼"}
-                      </button>
-                    </div>
+                        <div className="rank-item-top">
+                          <div className="rank-item-left">
+                            <span
+                              className={`rank-medal ${
+                                rankNo <= 3 ? `rank-medal--${rankNo}` : ""
+                              }`}
+                            >
+                              {rankNo === 1 ? "👑" : rankNo}
+                            </span>
+                            <span className="rank-item-name">{item.name}</span>
+                            <span className={`badge-pill badge-cat--${item.category}`}>
+                              {getCategoryEmoji(item.category)} {item.category}
+                            </span>
+                          </div>
 
-                    {isExpanded && (
-                      <div className="bill-day-logs">
-                        {dayLogs.length === 0 ? (
-                          <div className="empty-desc">当天暂无流水记录</div>
-                        ) : (
-                          dayLogs.map((dl) => (
-                            <div key={dl.id} className="mini-log-row">
-                              <span>
-                                <strong>{dl.type === "in" ? `+${dl.quantity}` : `-${dl.quantity}`}</strong>{" "}
-                                {dl.productName}
-                              </span>
-                              <span
-                                className={
-                                  dl.type === "in"
-                                    ? "log-amount-text--in"
-                                    : "log-amount-text--out"
-                                }
-                                style={{ fontWeight: 700 }}
-                              >
-                                {dl.amount != null
-                                  ? `${dl.type === "in" ? "进" : "出"} ${formatMoney(dl.amount)}`
-                                  : dl.note || "-"}
-                              </span>
-                            </div>
-                          ))
-                        )}
+                          <span
+                            className={`rank-item-stat ${
+                              rankMetric === "profit" ? "rank-item-stat--profit" : ""
+                            }`}
+                          >
+                            {rankMetric === "qty"
+                              ? `售出 ${item.totalQty} 件`
+                              : `毛利 ${item.totalProfit >= 0 ? "+" : ""}${formatMoney(
+                                  item.totalProfit
+                                )}`}
+                          </span>
+                        </div>
+
+                        <div className="rank-bar-track">
+                          <div
+                            className={`rank-bar-fill ${
+                              rankMetric === "profit" ? "rank-bar-fill--profit" : ""
+                            }`}
+                            style={{ width: `${barWidth}%` }}
+                          />
+                        </div>
+
+                        <div className="rank-item-sub">
+                          <span>
+                            出货 {item.orderCount} 单 · 营收 {formatMoney(item.totalRevenue)}
+                          </span>
+                          <span>
+                            {item.currentStock !== null
+                              ? `当前余货 ${item.currentStock} 件`
+                              : "已归档货品"}
+                          </span>
+                        </div>
                       </div>
-                    )}
-                  </article>
-                );
-              })
-            )}
+                    );
+                  })}
+                </div>
+              )}
+
+              {zeroSalesProducts.length > 0 && (
+                <div className="slow-moving-tip">
+                  ❄️ 滞销提醒：目前有 <strong>{zeroSalesProducts.length}</strong> 款在库货品尚未出过货（如{" "}
+                  {zeroSalesProducts
+                    .slice(0, 2)
+                    .map((p) => p.name)
+                    .join("、")}
+                  {zeroSalesProducts.length > 2 ? " 等" : ""}），可留意陈列或搭配促销。
+                </div>
+              )}
+            </section>
+
+            <div className="bills-grid">
+              {bills.length === 0 ? (
+                <div className="empty-card" style={{ gridColumn: "1 / -1" }}>
+                  <div className="empty-emoji">🧾</div>
+                  <div className="empty-title">暂无日期账单</div>
+                  <div className="empty-desc">发生进货或出货后会自动汇总到当天唯一账单。</div>
+                </div>
+              ) : (
+                bills.map((bill) => {
+                  const dateLabel = bill.dateKey || bill.id;
+                  const inAmt = Number(bill.inAmount || 0);
+                  const outAmt = Number(bill.outAmount || 0);
+                  const inQty = Number(bill.inCount || 0);
+                  const outQty = Number(bill.outCount || 0);
+                  const moves = Number(bill.moveCount || 0);
+                  const netCashflow = outAmt - inAmt;
+                  const totalFlow = outAmt + inAmt;
+                  const outPercent = totalFlow > 0 ? Math.round((outAmt / totalFlow) * 100) : 50;
+                  const isToday = dateLabel === todayKey;
+                  const isExpanded = expandedBillId === bill.id;
+                  const dayLogs = isExpanded
+                    ? logs.filter((l) => l.dateKey === dateLabel)
+                    : [];
+
+                  return (
+                    <article
+                      key={bill.id}
+                      className={`bill-card ${isToday ? "bill-card--today" : ""}`}
+                    >
+                      <div className="bill-header">
+                        <div className="bill-date">
+                          <span>📅 {dateLabel}</span>
+                          {isToday && <span className="today-badge">今天</span>}
+                        </div>
+                        <span className="bill-moves-pill">共 {moves} 笔</span>
+                      </div>
+
+                      <div className="bill-metrics">
+                        <div className="bill-metric-box bill-metric-box--out">
+                          <div>📤 出货 {outQty} 件</div>
+                          <div className="bill-metric-amt">+{formatMoney(outAmt)}</div>
+                        </div>
+                        <div className="bill-metric-box bill-metric-box--in">
+                          <div>📥 进货 {inQty} 件</div>
+                          <div className="bill-metric-amt">-{formatMoney(inAmt)}</div>
+                        </div>
+                      </div>
+
+                      {totalFlow > 0 && (
+                        <div className="ratio-bar" title={`出货占比 ${outPercent}%`}>
+                          <div className="ratio-bar-out" style={{ width: `${outPercent}%` }} />
+                          <div className="ratio-bar-in" style={{ width: `${100 - outPercent}%` }} />
+                        </div>
+                      )}
+
+                      <div className="bill-footer">
+                        <span
+                          className={`net-pill ${
+                            netCashflow >= 0 ? "net-pill--pos" : "net-pill--neg"
+                          }`}
+                        >
+                          净收支 {netCashflow >= 0 ? `+${formatMoney(netCashflow)}` : formatMoney(netCashflow)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedBillId((prev) => (prev === bill.id ? null : bill.id))
+                          }
+                          className="bill-expand-btn"
+                        >
+                          {isExpanded ? "收起明细 ▲" : "查看当日明细 ▼"}
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="bill-day-logs">
+                          {dayLogs.length === 0 ? (
+                            <div className="empty-desc">当天暂无流水记录</div>
+                          ) : (
+                            dayLogs.map((dl) => (
+                              <div key={dl.id} className="mini-log-row">
+                                <span>
+                                  <strong>{dl.type === "in" ? `+${dl.quantity}` : `-${dl.quantity}`}</strong>{" "}
+                                  {dl.productName}
+                                </span>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                  <span
+                                    className={
+                                      dl.type === "in"
+                                        ? "log-amount-text--in"
+                                        : "log-amount-text--out"
+                                    }
+                                    style={{ fontWeight: 800 }}
+                                  >
+                                    {dl.amount != null
+                                      ? `${dl.type === "in" ? "进" : "出"} ${formatMoney(dl.amount)}`
+                                      : dl.note || "-"}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditLogModal(dl)}
+                                    className="log-mini-btn"
+                                    style={{ padding: "2px 8px", fontSize: 11 }}
+                                  >
+                                    ✎ 改
+                                  </button>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </div>
           </div>
         )}
 
-        {/* 标签 4：进出货流水 */}
+        {/* 标签 4：进出货流水（支持每条记录「✎ 改错 / 🗑 撤销」） */}
         {tab === "logs" && (
           <div>
             <div className="log-filter-bar">
@@ -1055,6 +1600,16 @@ export default function App() {
                         )}
                         <span>备注：{log.note || "-"}</span>
                       </div>
+
+                      <div className="log-actions-bar">
+                        <button
+                          type="button"
+                          onClick={() => openEditLogModal(log)}
+                          className="log-mini-btn"
+                        >
+                          ✎ 记错了修改
+                        </button>
+                      </div>
                     </article>
                   );
                 })}
@@ -1064,41 +1619,20 @@ export default function App() {
         )}
       </div>
 
-      {/* 底部悬浮胶囊导航栏 */}
+      {/* 底部悬浮胶囊导航栏（手机端） */}
       <nav className="bottom-nav-wrap" aria-label="主导航">
         <div className="bottom-nav">
-          <button
-            type="button"
-            onClick={() => setTab("stock")}
-            className={`nav-item ${tab === "stock" ? "is-active" : ""}`}
-          >
-            <span className="nav-item-icon">🧺</span>
-            <span>库存</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("add")}
-            className={`nav-item ${tab === "add" ? "is-active" : ""}`}
-          >
-            <span className="nav-item-icon">✨</span>
-            <span>建档</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("bills")}
-            className={`nav-item ${tab === "bills" ? "is-active" : ""}`}
-          >
-            <span className="nav-item-icon">🧾</span>
-            <span>账单</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("logs")}
-            className={`nav-item ${tab === "logs" ? "is-active" : ""}`}
-          >
-            <span className="nav-item-icon">📝</span>
-            <span>流水</span>
-          </button>
+          {navItems.map((n) => (
+            <button
+              key={n.key}
+              type="button"
+              onClick={() => setTab(n.key)}
+              className={`nav-item ${tab === n.key ? "is-active" : ""}`}
+            >
+              <span className="nav-item-icon">{n.icon}</span>
+              <span>{n.label}</span>
+            </button>
+          ))}
         </div>
       </nav>
 
@@ -1118,7 +1652,6 @@ export default function App() {
           >
             <div className="sheet-handle" aria-hidden="true" />
 
-            {/* 进货 / 出货双模式切换 */}
             <div className="mode-switch">
               <button
                 type="button"
@@ -1136,13 +1669,12 @@ export default function App() {
               </button>
             </div>
 
-            {/* 货品信息与参考双价 */}
             <div className="sheet-product-banner">
               <div className="sheet-product-title">
                 <span>
                   {getCategoryEmoji(activeAction.product.category)} {activeAction.product.name}
                 </span>
-                <span className="stock-chip" style={{ padding: "3px 9px", fontSize: 12 }}>
+                <span className="stock-chip">
                   现有 <strong>{activeAction.product.stock}</strong> → 预计{" "}
                   <strong>{afterStockPreview}</strong>
                 </span>
@@ -1163,7 +1695,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* 数量步进与快捷胶囊 */}
             <div className="field-group">
               <label className="field-label" htmlFor="move-qty">
                 变动数量
@@ -1184,7 +1715,7 @@ export default function App() {
                   value={qtyInput}
                   onChange={(e) => updateQuantity(e.target.value)}
                   className="cute-input cute-input--box"
-                  style={{ textAlign: "center", fontWeight: 800, fontSize: 16 }}
+                  style={{ textAlign: "center", fontWeight: 900, fontSize: 16 }}
                 />
                 <button
                   type="button"
@@ -1209,7 +1740,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* 分开计价面板（进货绿成本 / 出货粉营收） */}
             <div
               className={`pricing-panel ${
                 activeAction.type === "in" ? "pricing-panel--in" : "pricing-panel--out"
@@ -1269,7 +1799,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* 备注 */}
             <div className="field-group">
               <label className="field-label" htmlFor="move-note">
                 备注（选填）
@@ -1322,6 +1851,154 @@ export default function App() {
         </div>
       )}
 
+      {/* 修改 / 撤销误记流水弹窗 */}
+      {editingLog && (
+        <div
+          className="modal-overlay"
+          onClick={() => setEditingLog(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="修改进出货流水"
+        >
+          <form
+            onSubmit={handleSaveEditLog}
+            onClick={(e) => e.stopPropagation()}
+            className="modal-sheet"
+          >
+            <div className="sheet-handle" aria-hidden="true" />
+            <h3 className="section-heading">✎ 修改或撤销误记流水</h3>
+
+            <div className="sheet-product-banner">
+              <div className="sheet-product-title">
+                <span>
+                  {getCategoryEmoji(editingLog.category)} {editingLog.productName}
+                </span>
+                <span className="stock-chip">📅 {editingLog.dateKey || "-"}</span>
+              </div>
+              <div className="empty-desc" style={{ marginTop: 4 }}>
+                原记录：{editingLog.type === "in" ? "进货 +" : "出货 -"}
+                {editingLog.quantity} 件
+                {editingLog.amount != null ? `（金额 ${formatMoney(editingLog.amount)}）` : ""}
+                ，保存后将自动重算当前库存与当日账单。
+              </div>
+            </div>
+
+            <div className="mode-switch">
+              <button
+                type="button"
+                onClick={() => setEditLogType("in")}
+                className={`mode-switch-btn ${editLogType === "in" ? "is-in" : ""}`}
+              >
+                📥 进货入库
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditLogType("out")}
+                className={`mode-switch-btn ${editLogType === "out" ? "is-out" : ""}`}
+              >
+                📤 出货售出
+              </button>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="edit-log-qty">
+                正确数量 *
+              </label>
+              <input
+                id="edit-log-qty"
+                type="number"
+                min="1"
+                value={editLogQty}
+                onChange={(e) => updateEditLogQty(e.target.value)}
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="field-row-2">
+              <div className="field-group">
+                <label className="field-label" htmlFor="edit-log-price">
+                  正确单价
+                </label>
+                <input
+                  id="edit-log-price"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editLogUnitPrice}
+                  onChange={(e) => handleEditLogPriceChange(e.target.value)}
+                  placeholder="选填"
+                  className="cute-input cute-input--box"
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="edit-log-amt">
+                  正确总金额
+                </label>
+                <input
+                  id="edit-log-amt"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editLogAmount}
+                  onChange={(e) => setEditLogAmount(e.target.value)}
+                  placeholder="自动或手填"
+                  className="cute-input cute-input--box"
+                />
+              </div>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="edit-log-note">
+                备注
+              </label>
+              <input
+                id="edit-log-note"
+                type="text"
+                value={editLogNote}
+                onChange={(e) => setEditLogNote(e.target.value)}
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="modal-footer-btns">
+              <button
+                type="button"
+                onClick={() => setEditingLog(null)}
+                className="btn-soft-cancel"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="primary-cute-btn"
+                style={{ flex: 1.5 }}
+              >
+                {submitting ? "冲正重算中..." : "保存并重算库存/账单"}
+              </button>
+            </div>
+
+            <div className="danger-zone">
+              <span className="empty-desc">整笔完全记错了？可直接撤销删除并退回库存</span>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  if (!confirmDeleteLog) {
+                    setConfirmDeleteLog(true);
+                  } else {
+                    handleRevertAndDeleteLog(editingLog);
+                  }
+                }}
+                className="btn-soft-danger"
+              >
+                {confirmDeleteLog ? "再次点击确认撤销" : "🗑 撤销此笔记录"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* 编辑 / 删除货品面板 */}
       {editingProduct && (
         <div
@@ -1354,7 +2031,7 @@ export default function App() {
 
             <div className="field-group">
               <span className="field-label">分类货架</span>
-              <div className="category-pills" style={{ marginBottom: 0 }}>
+              <div className="category-pills">
                 {CATEGORIES.map((cat) => (
                   <button
                     key={cat}
@@ -1428,7 +2105,12 @@ export default function App() {
               >
                 取消
               </button>
-              <button type="submit" disabled={submitting} className="primary-cute-btn" style={{ flex: 1.5 }}>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="primary-cute-btn"
+                style={{ flex: 1.5 }}
+              >
                 {submitting ? "保存中..." : "保存修改"}
               </button>
             </div>
