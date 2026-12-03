@@ -2188,3 +2188,223 @@ select:focus-visible {
   font-size: 11.5px;
   color: var(--ink-muted);
 }
+
+
+/* =========================================================
+   近 7 日收支趋势双色柱状图 & CSV 导出按钮
+   ========================================================= */
+.trend-section {
+  margin-bottom: 18px;
+  padding: 16px 16px 15px;
+  border-radius: var(--radius-xl);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.97) 0%, rgba(244, 253, 249, 0.95) 100%);
+  border: 1.5px solid #d5f0e5;
+  box-shadow: var(--shadow-soft);
+}
+
+.trend-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.trend-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trend-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--ink-primary);
+}
+
+.trend-subtitle {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.export-csv-btn {
+  padding: 7px 13px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--macaron-mint-border);
+  background: linear-gradient(135deg, #e7fbf3, #d3f7e8);
+  color: var(--macaron-mint-deep);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.export-csv-btn:hover {
+  box-shadow: 0 4px 12px rgba(87, 201, 159, 0.25);
+}
+
+.export-csv-btn:active {
+  transform: scale(0.95);
+}
+
+.trend-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.trend-kpi-box {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid #e7efe9;
+}
+
+.trend-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.trend-kpi-val {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--ink-primary);
+}
+
+.trend-kpi-val--out {
+  color: var(--macaron-peach-deep);
+}
+
+.trend-kpi-val--in {
+  color: var(--macaron-mint-deep);
+}
+
+.trend-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.legend-dot--out {
+  background: linear-gradient(180deg, #ff96b8, #ffc288);
+}
+
+.legend-dot--in {
+  background: linear-gradient(180deg, #57c99f, #96e8c9);
+}
+
+.trend-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  align-items: end;
+  padding: 10px 6px 8px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid #e8f1ec;
+}
+
+.trend-day-col {
+  border: none;
+  background: transparent;
+  padding: 6px 2px 4px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.trend-day-col:hover,
+.trend-day-col.is-selected {
+  background: #fff6fa;
+}
+
+.trend-day-col.is-selected {
+  outline: 1.5px solid #ffb8d0;
+}
+
+.trend-bars-stage {
+  height: 96px;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  border-bottom: 1.5px dashed #efe4da;
+  padding-bottom: 4px;
+}
+
+.trend-bar {
+  width: 10px;
+  min-height: 4px;
+  border-radius: 6px 6px 2px 2px;
+  transition: height 0.35s ease;
+}
+
+@media (min-width: 520px) {
+  .trend-bar {
+    width: 13px;
+  }
+}
+
+.trend-bar--out {
+  background: linear-gradient(180deg, #ff8eb3 0%, #ffc288 100%);
+}
+
+.trend-bar--in {
+  background: linear-gradient(180deg, #57c99f 0%, #98ebd0 100%);
+}
+
+.trend-day-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+}
+
+.trend-day-label.is-today {
+  color: var(--macaron-peach-deep);
+}
+
+.trend-selected-detail {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: #fff9f5;
+  border: 1px solid #f3e2d5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
