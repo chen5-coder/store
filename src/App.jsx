@@ -15,6 +15,13 @@ import {
 import { db } from "./firebase";
 import "./App.css";
 import "./App.polish.css";
+import {
+  clearStoredSession,
+  getRegisteredAccountCount,
+  getStoredSession,
+  loginLocalAccount,
+  registerLocalAccount,
+} from "./localAuth";
 
 const CATEGORIES = ["零食", "饮料", "日用品", "其他"];
 
@@ -134,7 +141,216 @@ function PhotoPicker({ value, emoji, onChange }) {
   );
 }
 
-export default function App() {
+function AuthScreen({ onLoginSuccess }) {
+  const [mode, setMode] = useState("login"); // "login" | "register"
+  const [account, setAccount] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [registeredCount, setRegisteredCount] = useState(() => getRegisteredAccountCount());
+
+  const switchMode = (nextMode) => {
+    if (mode === nextMode) return;
+    setMode(nextMode);
+    setErrorMsg("");
+    setSuccessMsg("");
+    setPassword("");
+    setConfirmPassword("");
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg("");
+    setSuccessMsg("");
+    setAuthSubmitting(true);
+
+    try {
+      if (mode === "register") {
+        const res = await registerLocalAccount({ account, password, confirmPassword });
+        if (!res.ok) {
+          setErrorMsg(res.error);
+          return;
+        }
+        setRegisteredCount(getRegisteredAccountCount());
+        setMode("login");
+        setAccount(res.accountName);
+        setPassword("");
+        setConfirmPassword("");
+        setSuccessMsg("🎉 注册成功！请使用刚才设置的密码登录系统");
+        return;
+      }
+
+      const res = await loginLocalAccount({ account, password });
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
+      }
+      onLoginSuccess(res.session);
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="pastel-shell">
+      <div className="bg-blob bg-blob-1" aria-hidden="true" />
+      <div className="bg-blob bg-blob-2" aria-hidden="true" />
+      <div className="bg-blob bg-blob-3" aria-hidden="true" />
+
+      <main className="auth-stage">
+        <section className="auth-card" aria-label="本地账号登录与注册">
+          <div className="auth-brand">
+            <div className="brand-mascot" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+                <path
+                  d="M5 14C5 10.6863 7.68629 8 11 8H21C24.3137 8 27 10.6863 27 14V15H5V14Z"
+                  fill="#FF8FB1"
+                />
+                <rect
+                  x="7"
+                  y="15"
+                  width="18"
+                  height="11"
+                  rx="3.5"
+                  fill="#FFFDF9"
+                  stroke="#D94F78"
+                  strokeWidth="2"
+                />
+                <path d="M12 20H20" stroke="#57C99F" strokeWidth="2.4" strokeLinecap="round" />
+                <circle cx="16" cy="6" r="2.5" fill="#FFD166" />
+              </svg>
+            </div>
+            <div>
+              <h1 className="brand-title">仓库进出货小本</h1>
+              <p className="auth-subtitle">请先登录或注册本地账号后再进入工作台</p>
+            </div>
+          </div>
+
+          <div className="auth-mode-tabs" role="tablist" aria-label="登录或注册模式切换">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "login"}
+              onClick={() => switchMode("login")}
+              className={`auth-mode-btn ${mode === "login" ? "is-active" : ""}`}
+            >
+              🔑 登录
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "register"}
+              onClick={() => switchMode("register")}
+              className={`auth-mode-btn ${mode === "register" ? "is-active" : ""}`}
+            >
+              ✨ 注册账号
+            </button>
+          </div>
+
+          {mode === "login" && registeredCount === 0 && !errorMsg && !successMsg && (
+            <div className="auth-notice auth-notice--tip">
+              🍮 首次使用？请先点上方「注册账号」创建本地登录账号。
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="auth-notice auth-notice--success" role="status">
+              {successMsg}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="auth-notice auth-notice--error" role="alert">
+              ⚠️ {errorMsg}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="auth-form" noValidate>
+            <div className="field-group">
+              <label className="field-label" htmlFor="auth-account">
+                账号名 / 邮箱 *
+              </label>
+              <input
+                id="auth-account"
+                type="text"
+                autoComplete="username"
+                placeholder="例如：xiaodian 或 shop@example.com"
+                value={account}
+                onChange={(e) => setAccount(e.target.value)}
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="auth-password">
+                登录密码 *
+              </label>
+              <div className="auth-password-wrap">
+                <input
+                  id="auth-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={mode === "register" ? "new-password" : "current-password"}
+                  placeholder={mode === "register" ? "至少 6 位，不可含空格" : "请输入注册时设置的密码"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="cute-input cute-input--box auth-password-input"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="auth-eye-btn"
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                >
+                  {showPassword ? "🙈" : "👁️"}
+                </button>
+              </div>
+            </div>
+
+            {mode === "register" && (
+              <div className="field-group">
+                <label className="field-label" htmlFor="auth-confirm-password">
+                  确认密码 *
+                </label>
+                <input
+                  id="auth-confirm-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  placeholder="请再次输入相同密码"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="cute-input cute-input--box"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="primary-cute-btn auth-submit-btn"
+            >
+              {authSubmitting
+                ? mode === "register"
+                  ? "正在加密保存..."
+                  : "正在验证..."
+                : mode === "register"
+                ? "✨ 立即注册本地账号"
+                : "🔑 登录进入仓库"}
+            </button>
+          </form>
+
+          <p className="auth-footnote">
+            🔐 账号与加盐摘要仅保存在当前浏览器本地（localStorage），不上传外部账号数据库。
+          </p>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function InventoryApp({ currentUser, onLogout }) {
   const [products, setProducts] = useState([]);
   const [logs, setLogs] = useState([]);
   const [bills, setBills] = useState([]);
@@ -1340,6 +1556,14 @@ export default function App() {
               ))}
             </nav>
             <span className="today-pill">📅 {todayKey}</span>
+            <div className="user-session-group">
+              <span className="user-pill" title={currentUser.accountName}>
+                👤 {currentUser.accountName}
+              </span>
+              <button type="button" onClick={onLogout} className="logout-pill-btn">
+                退出登录
+              </button>
+            </div>
           </div>
         </header>
 
@@ -3091,4 +3315,19 @@ export default function App() {
       )}
     </div>
   );
+}
+
+export default function App() {
+  const [authSession, setAuthSession] = useState(() => getStoredSession());
+
+  const handleLogout = () => {
+    clearStoredSession();
+    setAuthSession(null);
+  };
+
+  if (!authSession) {
+    return <AuthScreen onLoginSuccess={setAuthSession} />;
+  }
+
+  return <InventoryApp currentUser={authSession} onLogout={handleLogout} />;
 }
