@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   collection,
+  addDoc,
   updateDoc,
   deleteDoc,
   setDoc,
@@ -22,10 +23,18 @@ import {
   loginLocalAccount,
   registerLocalAccount,
 } from "./localAuth";
+import {
+  FACTORY_COLLECTION,
+  ensureFactoryCatalogSeeded,
+} from "./factorySeed";
+
+// 专属总厂管理员账号配置（仅此账号可增删改总厂仓库，且仅用于管理总厂仓库）
+const FACTORY_ADMIN_ACCOUNT = "c1111";
+const FACTORY_ADMIN_PASSWORD = "123456";
+const ADMIN_SESSION_KEY = "stock_ledger_factory_admin_session_v1";
 
 const CATEGORIES = ["Snacks", "Drinks", "Supplies", "Others"];
 
-// Legacy Chinese category values stored in older Firestore records
 const LEGACY_CATEGORY_MAP = {
   全部: "All",
   零食: "Snacks",
@@ -53,6 +62,43 @@ const QUICK_NOTES = {
   in: ["Restock purchase", "Wholesale pickup", "Supplier delivery"],
   out: ["Counter sale", "Regular customer pickup", "Packed for delivery"],
 };
+
+const RETAIL_PAYMENT_METHODS = [
+  { id: "FPX Online Banking", label: "🏦 FPX Online Banking" },
+  { id: "TNG / DuitNow QR", label: "📱 TNG / DuitNow QR" },
+  { id: "Credit / Debit Card", label: "💳 Credit / Debit Card" },
+  { id: "Cash", label: "💵 Cash" },
+];
+
+const FACTORY_PAYMENT_METHODS = [
+  {
+    id: "FPX Online Banking",
+    label: "🏦 FPX Online Banking",
+    type: "bank",
+    hint: "Select your bank and enter your simulated online banking ID & password.",
+  },
+  {
+    id: "Credit / Debit Card",
+    label: "💳 Credit / Debit Card",
+    type: "bank",
+    hint: "Select issuing bank and enter card / account verification PIN.",
+  },
+  {
+    id: "TNG eWallet QR",
+    label: "📱 TNG eWallet / DuitNow QR",
+    type: "qr",
+    hint: "Scan the generated TNG eWallet QR code to authorize factory payment.",
+  },
+];
+
+const MALAYSIA_BANKS = [
+  "Maybank2u",
+  "CIMB Clicks",
+  "Public Bank (PBe)",
+  "RHB Now",
+  "Hong Leong Connect",
+  "AmBank",
+];
 
 function getLocalDateKey(date = new Date()) {
   const year = date.getFullYear();
@@ -121,7 +167,7 @@ function fileToThumb(file, size = 400) {
 }
 
 function PhotoPicker({ value, emoji, onChange }) {
-  const [status, setStatus] = useState("idle"); // "idle" | "loading" | "uploaded" | "error"
+  const [status, setStatus] = useState("idle");
 
   const pick = async (e) => {
     const f = e.target.files?.[0];
@@ -146,7 +192,11 @@ function PhotoPicker({ value, emoji, onChange }) {
     <div className="photo-picker">
       <div className="photo-preview">
         {value ? <img src={value} alt="Product photo" /> : emoji}
-        {value && <span className="photo-check-badge" aria-label="Uploaded">✓</span>}
+        {value && (
+          <span className="photo-check-badge" aria-label="Uploaded">
+            ✓
+          </span>
+        )}
       </div>
       <div className="photo-actions">
         <label className="photo-btn">
@@ -184,8 +234,11 @@ function PhotoPicker({ value, emoji, onChange }) {
   );
 }
 
+// =========================================================
+// LOGIN & REGISTRATION SCREEN
+// =========================================================
 function AuthScreen({ onLoginSuccess }) {
-  const [mode, setMode] = useState("login"); // "login" | "register"
+  const [mode, setMode] = useState("login");
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -211,10 +264,16 @@ function AuthScreen({ onLoginSuccess }) {
     e.preventDefault();
     setErrorMsg("");
     setSuccessMsg("");
-    setAuthSubmitting(true);
+    const trimmedAccount = account.trim();
 
-    try {
-      if (mode === "register") {
+    if (mode === "register") {
+      if (trimmedAccount.toLowerCase() === FACTORY_ADMIN_ACCOUNT) {
+        setErrorMsg("Account 'c1111' is reserved for the Factory Warehouse Administrator.");
+        return;
+      }
+
+      setAuthSubmitting(true);
+      try {
         const res = await registerLocalAccount({ account, password, confirmPassword });
         if (!res.ok) {
           setErrorMsg(res.error);
@@ -229,14 +288,39 @@ function AuthScreen({ onLoginSuccess }) {
         setShowConfirmPassword(false);
         setSuccessMsg("🎉 Registration successful! Please log in with the password you just set.");
         return;
+      } finally {
+        setAuthSubmitting(false);
       }
+    }
 
+    // Check if logging in as the dedicated Factory Warehouse Admin (c1111 / 123456)
+    if (trimmedAccount.toLowerCase() === FACTORY_ADMIN_ACCOUNT) {
+      if (password !== FACTORY_ADMIN_PASSWORD) {
+        setErrorMsg("Incorrect password for Factory Warehouse Administrator (c1111).");
+        return;
+      }
+      const adminSession = {
+        accountKey: FACTORY_ADMIN_ACCOUNT,
+        accountName: FACTORY_ADMIN_ACCOUNT,
+        role: "factory_admin",
+      };
+      try {
+        localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(adminSession));
+      } catch {
+        // ignore storage errors
+      }
+      onLoginSuccess(adminSession);
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
       const res = await loginLocalAccount({ account, password });
       if (!res.ok) {
         setErrorMsg(res.error);
         return;
       }
-      onLoginSuccess(res.session);
+      onLoginSuccess({ ...res.session, role: "user" });
     } finally {
       setAuthSubmitting(false);
     }
@@ -249,7 +333,7 @@ function AuthScreen({ onLoginSuccess }) {
       <div className="bg-blob bg-blob-3" aria-hidden="true" />
 
       <main className="auth-stage">
-        <section className="auth-card" aria-label="Local account login and registration">
+        <section className="auth-card" aria-label="Account login and registration">
           <div className="auth-brand">
             <div className="brand-mascot" aria-hidden="true">
               <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
@@ -277,7 +361,11 @@ function AuthScreen({ onLoginSuccess }) {
             </div>
           </div>
 
-          <div className="auth-mode-tabs" role="tablist" aria-label="Switch between login and registration">
+          <div
+            className="auth-mode-tabs"
+            role="tablist"
+            aria-label="Switch between login and registration"
+          >
             <button
               type="button"
               role="tab"
@@ -300,7 +388,7 @@ function AuthScreen({ onLoginSuccess }) {
 
           {mode === "login" && registeredCount === 0 && !errorMsg && !successMsg && (
             <div className="auth-notice auth-notice--tip">
-              🍮 First time here? Tap "Register an account" above to create a local login account first.
+              🍮 First time here? Tap "Register an account" above to create a shop account.
             </div>
           )}
 
@@ -344,7 +432,7 @@ function AuthScreen({ onLoginSuccess }) {
                   placeholder={
                     mode === "register"
                       ? "At least 6 characters, no spaces"
-                      : "Enter the password you registered with"
+                      : "Enter your password"
                   }
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -380,7 +468,9 @@ function AuthScreen({ onLoginSuccess }) {
                     type="button"
                     onClick={() => setShowConfirmPassword((prev) => !prev)}
                     className="auth-eye-btn"
-                    aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                    aria-label={
+                      showConfirmPassword ? "Hide confirm password" : "Show confirm password"
+                    }
                   >
                     {showConfirmPassword ? "🙈" : "👁️"}
                   </button>
@@ -399,13 +489,12 @@ function AuthScreen({ onLoginSuccess }) {
                   : "Verifying..."
                 : mode === "register"
                 ? "✨ Create account"
-                : "🔑 Log in to dashboard"}
+                : "🔑 Log in"}
             </button>
           </form>
 
           <p className="auth-footnote">
-            🔐 Accounts and salted password hashes are stored only in this browser's localStorage —
-            they are never uploaded to any external account database.
+            🔐 Accounts and salted password hashes are synced to Firestore.
           </p>
         </section>
       </main>
@@ -413,41 +502,641 @@ function AuthScreen({ onLoginSuccess }) {
   );
 }
 
+// =========================================================
+// DEDICATED FACTORY WAREHOUSE ADMIN PORTAL (Only for c1111)
+// Only manages the shared factory warehouse — no personal shop/checkout
+// =========================================================
+function FactoryAdminPortal({ currentUser, onLogout }) {
+  const factoryCol = collection(db, FACTORY_COLLECTION);
+
+  const [factoryItems, setFactoryItems] = useState([]);
+  const [factoryCategory, setFactoryCategory] = useState("All");
+  const [search, setSearch] = useState("");
+
+  const [factoryAdminModal, setFactoryAdminModal] = useState(null);
+  const [facFormName, setFacFormName] = useState("");
+  const [facFormCat, setFacFormCat] = useState("Snacks");
+  const [facFormStock, setFacFormStock] = useState("500");
+  const [facFormWholesale, setFacFormWholesale] = useState("");
+  const [facFormSell, setFacFormSell] = useState("");
+  const [facFormEmoji, setFacFormEmoji] = useState("📦");
+  const [facFormImage, setFacFormImage] = useState("");
+  const [confirmDeleteFac, setConfirmDeleteFac] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState("");
+  const tipTimerRef = useRef(null);
+
+  const showTip = (text) => {
+    setMessage(text);
+    if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    tipTimerRef.current = setTimeout(() => {
+      setMessage("");
+      tipTimerRef.current = null;
+    }, 3400);
+  };
+
+  useEffect(() => {
+    ensureFactoryCatalogSeeded();
+    const unsub = onSnapshot(collection(db, FACTORY_COLLECTION), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (a.category || "").localeCompare(b.category || ""));
+      setFactoryItems(list);
+    });
+    return () => {
+      unsub();
+      if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    };
+  }, []);
+
+  const openFactoryAdminAdd = () => {
+    setFacFormName("");
+    setFacFormCat("Snacks");
+    setFacFormStock("500");
+    setFacFormWholesale("");
+    setFacFormSell("");
+    setFacFormEmoji("📦");
+    setFacFormImage("");
+    setConfirmDeleteFac(false);
+    setFactoryAdminModal({ mode: "add" });
+  };
+
+  const openFactoryAdminEdit = (facItem) => {
+    setFacFormName(facItem.name || "");
+    setFacFormCat(normalizeCategory(facItem.category));
+    setFacFormStock(String(facItem.stock ?? 500));
+    setFacFormWholesale(String(facItem.wholesalePrice ?? ""));
+    setFacFormSell(String(facItem.suggestedSellPrice ?? ""));
+    setFacFormEmoji(facItem.emoji || getCategoryEmoji(facItem.category));
+    setFacFormImage(facItem.imageUrl || "");
+    setConfirmDeleteFac(false);
+    setFactoryAdminModal({ mode: "edit", item: facItem });
+  };
+
+  const handleQuickAddFactoryStock = async (facItem, addQty) => {
+    setSubmitting(true);
+    try {
+      await updateDoc(doc(factoryCol, facItem.id), {
+        stock: increment(addQty),
+        updatedAt: serverTimestamp(),
+      });
+      showTip(`Restocked +${addQty} units to "${facItem.name}"`);
+    } catch (err) {
+      console.error(err);
+      showTip("Failed to update factory stock");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveFactoryItem = async (e) => {
+    e.preventDefault();
+    const cleanName = facFormName.trim();
+    const stockNum = Number(facFormStock);
+    const wholesaleNum = Number(facFormWholesale);
+    const sellNum = Number(facFormSell);
+
+    if (
+      !cleanName ||
+      Number.isNaN(stockNum) ||
+      stockNum < 0 ||
+      Number.isNaN(wholesaleNum) ||
+      wholesaleNum < 0
+    ) {
+      showTip("Please enter valid item name, stock, and wholesale price");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        name: cleanName,
+        category: facFormCat,
+        stock: stockNum,
+        wholesalePrice: wholesaleNum,
+        suggestedSellPrice:
+          Number.isNaN(sellNum) || sellNum <= 0
+            ? Number((wholesaleNum * 1.35).toFixed(2))
+            : sellNum,
+        emoji: facFormEmoji.trim() || getCategoryEmoji(facFormCat),
+        imageUrl: facFormImage || null,
+        updatedAt: serverTimestamp(),
+      };
+
+      if (factoryAdminModal?.mode === "edit" && factoryAdminModal.item) {
+        await updateDoc(doc(factoryCol, factoryAdminModal.item.id), payload);
+        showTip(`Updated factory item: ${cleanName}`);
+      } else {
+        await addDoc(factoryCol, {
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+        showTip(`Added new factory item: ${cleanName}`);
+      }
+      setFactoryAdminModal(null);
+    } catch (err) {
+      console.error(err);
+      showTip("Failed to save factory item");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteFactoryItem = async () => {
+    if (!factoryAdminModal?.item) return;
+    if (!confirmDeleteFac) {
+      setConfirmDeleteFac(true);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await deleteDoc(doc(factoryCol, factoryAdminModal.item.id));
+      setFactoryAdminModal(null);
+      setConfirmDeleteFac(false);
+      showTip("Factory item removed from catalog");
+    } catch (err) {
+      console.error(err);
+      showTip("Failed to delete factory item");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRestockAllFactory = async () => {
+    if (factoryItems.length === 0) return;
+    setSubmitting(true);
+    try {
+      const batch = writeBatch(db);
+      factoryItems.forEach((item) => {
+        if (Number(item.stock || 0) < 500) {
+          batch.update(doc(factoryCol, item.id), {
+            stock: 500,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      await batch.commit();
+      showTip("All factory warehouse items restocked to at least 500 units!");
+    } catch (err) {
+      console.error(err);
+      showTip("Failed to restock factory");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const filteredFactoryItems = factoryItems.filter((item) => {
+    const matchCat =
+      factoryCategory === "All" ? true : normalizeCategory(item.category) === factoryCategory;
+    const matchSearch = (item.name || "").toLowerCase().includes(search.trim().toLowerCase());
+    return matchCat && matchSearch;
+  });
+
+  const totalFactoryUnits = factoryItems.reduce(
+    (sum, i) => sum + Math.max(0, Number(i.stock || 0)),
+    0
+  );
+  const lowFactoryItems = factoryItems.filter((i) => Number(i.stock || 0) < 100).length;
+
+  return (
+    <div className="pastel-shell">
+      <div className="bg-blob bg-blob-1" aria-hidden="true" />
+      <div className="bg-blob bg-blob-2" aria-hidden="true" />
+      <div className="bg-blob bg-blob-3" aria-hidden="true" />
+
+      <div className="app-container">
+        <header className="cute-header">
+          <div className="brand-wrap">
+            <div className="brand-mascot" aria-hidden="true">
+              🏭
+            </div>
+            <div>
+              <div className="brand-title-row">
+                <h1 className="brand-title">Factory Warehouse Admin</h1>
+                <span className="live-sync-pill">
+                  <span className="live-dot" />
+                  Live cloud catalog
+                </span>
+              </div>
+              <p className="brand-subtitle">
+                Authorized Warehouse Control Only ({currentUser.accountName})
+              </p>
+            </div>
+          </div>
+
+          <div className="header-right-tools">
+            <span className="today-pill">📅 {getLocalDateKey()}</span>
+            <div className="user-session-group">
+              <span className="user-pill" style={{ background: "#eef2ff", color: "#4338ca" }}>
+                🛡️ Admin: {currentUser.accountName}
+              </span>
+              <button type="button" onClick={onLogout} className="logout-pill-btn">
+                Log out
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {message && (
+          <div className="toast-banner" role="status">
+            <span>🏭</span>
+            <span>{message}</span>
+          </div>
+        )}
+
+        <section className="summary-grid" aria-label="Factory warehouse summary">
+          <div className="summary-card summary-card--lemon">
+            <div className="summary-label">📦 Total Factory SKUs</div>
+            <div className="summary-value">{factoryItems.length}</div>
+            <div className="summary-sub">4 fixed categories</div>
+          </div>
+
+          <div className="summary-card summary-card--mint">
+            <div className="summary-label">🏭 Total Factory Units</div>
+            <div className="summary-value">{totalFactoryUnits}</div>
+            <div className="summary-sub">Available across all buyers</div>
+          </div>
+
+          <div className="summary-card summary-card--peach">
+            <div className="summary-label">🔔 Low Factory Stock (&lt;100)</div>
+            <div className="summary-value">{lowFactoryItems}</div>
+            <div className="summary-sub">Items needing factory replenishment</div>
+          </div>
+
+          <button
+            type="button"
+            onClick={openFactoryAdminAdd}
+            className="summary-card summary-card--lavender clickable"
+          >
+            <div className="summary-label">➕ Add Factory Product</div>
+            <div className="summary-value">+ New</div>
+            <div className="summary-sub">Tap to publish item to all users</div>
+          </button>
+        </section>
+
+        <div className="restock-banner">
+          <span className="restock-banner-text">
+            🛡️ <strong>Factory Admin Mode:</strong> You can only update, restock, add, or remove
+            products in the Central Factory Warehouse.
+          </span>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={handleRestockAllFactory}
+              disabled={submitting}
+              className="restock-copy-btn"
+            >
+              🔄 Restock All to 500
+            </button>
+            <button
+              type="button"
+              onClick={openFactoryAdminAdd}
+              className="restock-copy-btn"
+              style={{ background: "#4f46e5", color: "#ffffff" }}
+            >
+              ➕ Add Factory Item
+            </button>
+          </div>
+        </div>
+
+        <div className="toolbar-wrap">
+          <div className="search-row">
+            <div className="search-input-wrap">
+              <span className="search-icon" aria-hidden="true">
+                🔍
+              </span>
+              <input
+                type="text"
+                placeholder="Search factory items..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="cute-input cute-input--search"
+              />
+            </div>
+          </div>
+
+          <div className="category-pills" role="tablist" aria-label="Factory category filter">
+            {["All", ...CATEGORIES].map((cat) => {
+              const active = factoryCategory === cat;
+              const count =
+                cat === "All"
+                  ? factoryItems.length
+                  : factoryItems.filter((i) => normalizeCategory(i.category) === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setFactoryCategory(cat)}
+                  className={`cat-pill ${active ? "is-active" : ""}`}
+                >
+                  <span>{getCategoryEmoji(cat)}</span>
+                  <span>{CATEGORY_META[cat].label}</span>
+                  <span className="cat-pill-count">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="product-grid">
+          {filteredFactoryItems.map((fac) => {
+            const facStock = Number(fac.stock || 0);
+            const itemCat = normalizeCategory(fac.category);
+            return (
+              <article key={fac.id} className="product-card">
+                <div className={`product-media product-media--${itemCat}`}>
+                  {fac.imageUrl ? (
+                    <img src={fac.imageUrl} alt={fac.name} loading="lazy" />
+                  ) : (
+                    <div className="product-media-ph">{fac.emoji || getCategoryEmoji(itemCat)}</div>
+                  )}
+                  <span
+                    className="media-flag"
+                    style={{
+                      background: facStock < 100 ? "#f43f5e" : "#10b981",
+                      color: "#ffffff",
+                    }}
+                  >
+                    {facStock} units in factory
+                  </span>
+                </div>
+
+                <div className="product-info">
+                  <div className="product-card-top">
+                    <div className="product-title-area">
+                      <div className="product-name-row">
+                        <span className="product-name">{fac.name}</span>
+                        <span className={`badge-pill badge-cat--${itemCat}`}>
+                          {getCategoryEmoji(itemCat)} {CATEGORY_META[itemCat].label}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openFactoryAdminEdit(fac)}
+                      className="icon-edit-btn"
+                      title="Edit or delete factory item"
+                    >
+                      ✎
+                    </button>
+                  </div>
+
+                  <div className="stock-meter-wrap">
+                    <div className="stock-meter-top">
+                      <span>
+                        🏭 Warehouse Stock <strong>{facStock}</strong> units
+                      </span>
+                      <span>Live</span>
+                    </div>
+                    <div className="stock-bar-track">
+                      <div
+                        className="stock-bar-fill"
+                        style={{
+                          width: `${Math.min(100, Math.max(8, Math.round((facStock / 800) * 100)))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="price-tags-row">
+                    <span className="price-tag price-tag--in">
+                      Wholesale RM {formatMoney(fac.wholesalePrice)}
+                    </span>
+                    <span className="price-tag price-tag--out">
+                      RRP RM {formatMoney(fac.suggestedSellPrice)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="product-actions-row--3">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleQuickAddFactoryStock(fac, 100)}
+                    className="action-pill-btn action-pill-btn--in"
+                  >
+                    <span>📥</span>
+                    <span>+100 Stock</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleQuickAddFactoryStock(fac, 500)}
+                    className="action-pill-btn action-pill-btn--in"
+                  >
+                    <span>📦</span>
+                    <span>+500 Stock</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openFactoryAdminEdit(fac)}
+                    className="cart-add-btn"
+                  >
+                    <span>✎</span>
+                    <span>Edit Item</span>
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Factory Admin Add/Edit Modal */}
+      {factoryAdminModal && (
+        <div
+          className="modal-overlay"
+          onClick={() => setFactoryAdminModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Factory item management"
+        >
+          <form
+            onSubmit={handleSaveFactoryItem}
+            onClick={(e) => e.stopPropagation()}
+            className="modal-sheet"
+          >
+            <div className="sheet-handle" aria-hidden="true" />
+            <h3 className="section-heading">
+              {factoryAdminModal.mode === "edit"
+                ? "🏭 Edit Factory Item"
+                : "🏭 Add New Factory Item"}
+            </h3>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="fac-admin-name">
+                Item Name *
+              </label>
+              <input
+                id="fac-admin-name"
+                type="text"
+                value={facFormName}
+                onChange={(e) => setFacFormName(e.target.value)}
+                placeholder="e.g. Maggie Curry 5-Pack"
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">Photo (optional — syncs to buyers)</span>
+              <PhotoPicker value={facFormImage} emoji={facFormEmoji} onChange={setFacFormImage} />
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">Category</span>
+              <div className="category-pills">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFacFormCat(cat)}
+                    className={`cat-pill ${facFormCat === cat ? "is-active" : ""}`}
+                  >
+                    <span>{getCategoryEmoji(cat)}</span>
+                    <span>{CATEGORY_META[cat].label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-row-2">
+              <div className="field-group">
+                <label className="field-label" htmlFor="fac-admin-stock">
+                  Factory Stock *
+                </label>
+                <input
+                  id="fac-admin-stock"
+                  type="number"
+                  min="0"
+                  value={facFormStock}
+                  onChange={(e) => setFacFormStock(e.target.value)}
+                  className="cute-input cute-input--box"
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="fac-admin-wholesale">
+                  Wholesale Price (RM) *
+                </label>
+                <input
+                  id="fac-admin-wholesale"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={facFormWholesale}
+                  onChange={(e) => setFacFormWholesale(e.target.value)}
+                  placeholder="e.g. 6.50"
+                  className="cute-input cute-input--box"
+                />
+              </div>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="fac-admin-sell">
+                Suggested Retail Price (RM)
+              </label>
+              <input
+                id="fac-admin-sell"
+                type="number"
+                step="0.01"
+                min="0"
+                value={facFormSell}
+                onChange={(e) => setFacFormSell(e.target.value)}
+                placeholder="Auto 1.35x wholesale if left blank"
+                className="cute-input cute-input--box"
+              />
+            </div>
+
+            <div className="modal-footer-btns">
+              <button
+                type="button"
+                onClick={() => setFactoryAdminModal(null)}
+                className="btn-soft-cancel"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="primary-cute-btn"
+                style={{ flex: 1.5 }}
+              >
+                {submitting ? "Saving..." : "Save to Live Factory"}
+              </button>
+            </div>
+
+            {factoryAdminModal.mode === "edit" && (
+              <div className="danger-zone">
+                <span className="empty-desc">Remove this item from the shared factory</span>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleDeleteFactoryItem}
+                  className="btn-soft-danger"
+                >
+                  {confirmDeleteFac ? "Tap again to confirm delete" : "🗑 Delete from Factory"}
+                </button>
+              </div>
+            )}
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// =========================================================
+// REGULAR SHOP OWNER / BUYER PORTAL (Read-only Factory Store + Personal Shop)
+// =========================================================
 function InventoryApp({ currentUser, onLogout }) {
   const userKey = encodeURIComponent(currentUser.accountKey);
   const productsCol = collection(db, "users", userKey, "products");
   const logsCol = collection(db, "users", userKey, "stock_logs");
   const billsCol = collection(db, "users", userKey, "daily_bills");
+  const factoryCol = collection(db, FACTORY_COLLECTION);
 
+  // Shared Factory Catalog state (read-only browsing + wholesale purchasing)
+  const [factoryItems, setFactoryItems] = useState([]);
+  const [factoryCategory, setFactoryCategory] = useState("All");
+  const [factoryCart, setFactoryCart] = useState([]);
+  const [factoryCheckoutOpen, setFactoryCheckoutOpen] = useState(false);
+  const [factoryPayMethod, setFactoryPayMethod] = useState("FPX Online Banking");
+
+  // Interactive Simulated Payment Gateway Modal (Bank login or TNG QR)
+  const [gatewayModal, setGatewayModal] = useState(null);
+  const [selectedBank, setSelectedBank] = useState(MALAYSIA_BANKS[0]);
+  const [bankUsername, setBankUsername] = useState("");
+  const [bankPassword, setBankPassword] = useState("");
+  const [gatewayError, setGatewayError] = useState("");
+
+  // Personal Store state
   const [products, setProducts] = useState([]);
   const [logs, setLogs] = useState([]);
   const [bills, setBills] = useState([]);
 
-  const [tab, setTab] = useState("stock"); // "stock" | "add" | "bills" | "logs"
+  const [tab, setTab] = useState("factory"); // "factory" | "stock" | "add" | "bills" | "logs"
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
-  const [sortBy, setSortBy] = useState("newest"); // "newest" | "lowFirst" | "highMargin"
+  const [sortBy, setSortBy] = useState("newest");
   const [onlyLowStock, setOnlyLowStock] = useState(false);
-  const [logTypeFilter, setLogTypeFilter] = useState("all"); // "all" | "in" | "out"
+  const [logTypeFilter, setLogTypeFilter] = useState("all");
   const [expandedBillId, setExpandedBillId] = useState(null);
 
-  // Currently selected day on the 7-day trend chart
   const [selectedTrendDate, setSelectedTrendDate] = useState(() => getLocalDateKey());
+  const [rankMetric, setRankMetric] = useState("qty");
+  const [rankScope, setRankScope] = useState("all");
 
-  // Leaderboard toggle state
-  const [rankMetric, setRankMetric] = useState("qty"); // "qty" | "profit"
-  const [rankScope, setRankScope] = useState("all"); // "all" | "today"
-
-  // Batch checkout cart & digital receipt state
+  // Retail customer checkout cart & digital receipt state
   const [cart, setCart] = useState([]);
   const [cartModalOpen, setCartModalOpen] = useState(false);
   const [cartDate, setCartDate] = useState(() => getLocalDateKey());
   const [customerName, setCustomerName] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("FPX Online Banking");
   const [activeReceipt, setActiveReceipt] = useState(null);
 
   // Add-product form state
   const [name, setName] = useState("");
-  const [image, setImage] = useState(""); // new product photo
+  const [image, setImage] = useState("");
   const [category, setCategory] = useState("Drinks");
   const [stock, setStock] = useState("");
   const [minStock, setMinStock] = useState("5");
@@ -462,11 +1151,12 @@ function InventoryApp({ currentUser, onLogout }) {
   const [unitPriceInput, setUnitPriceInput] = useState("");
   const [totalAmountInput, setTotalAmountInput] = useState("");
   const [noteInput, setNoteInput] = useState("");
+  const [actionPaymentMethod, setActionPaymentMethod] = useState("Cash");
 
   // Edit / delete product modal state
   const [editingProduct, setEditingProduct] = useState(null);
   const [editName, setEditName] = useState("");
-  const [editImage, setEditImage] = useState(""); // edited photo
+  const [editImage, setEditImage] = useState("");
   const [editCategory, setEditCategory] = useState("Others");
   const [editMinStock, setEditMinStock] = useState("5");
   const [editCostPrice, setEditCostPrice] = useState("");
@@ -495,8 +1185,18 @@ function InventoryApp({ currentUser, onLogout }) {
     tipTimerRef.current = setTimeout(() => {
       setMessage("");
       tipTimerRef.current = null;
-    }, 3000);
+    }, 3400);
   };
+
+  useEffect(() => {
+    ensureFactoryCatalogSeeded();
+    const unsubFactory = onSnapshot(collection(db, FACTORY_COLLECTION), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (a.category || "").localeCompare(b.category || ""));
+      setFactoryItems(list);
+    });
+    return () => unsubFactory();
+  }, []);
 
   useEffect(() => {
     setProducts([]);
@@ -542,7 +1242,265 @@ function InventoryApp({ currentUser, onLogout }) {
   }, [userKey]);
 
   // =========================================================
-  // Batch checkout cart logic (supports a custom date)
+  // SHARED FACTORY STORE: Add to wholesale cart & auto-sync to personal store
+  // =========================================================
+  const findMatchingPersonalProduct = (facItem) => {
+    const cleanFacName = (facItem.name || "").trim().toLowerCase();
+    return products.find(
+      (p) =>
+        p.factoryItemId === facItem.id ||
+        (p.name || "").trim().toLowerCase() === cleanFacName
+    );
+  };
+
+  const handleAddFactoryToCart = (facItem) => {
+    const available = Number(facItem.stock || 0);
+    if (available <= 0) {
+      showTip("Factory is currently out of stock for this item");
+      return;
+    }
+
+    setFactoryCart((prev) => {
+      const existing = prev.find((c) => c.factoryId === facItem.id);
+      if (existing) {
+        if (existing.qty >= available) {
+          showTip(`Factory only has ${available} units left`);
+          return prev;
+        }
+        showTip(`Added to factory order: ${facItem.name} (${existing.qty + 1} units)`);
+        return prev.map((c) =>
+          c.factoryId === facItem.id
+            ? { ...c, qty: c.qty + 1, maxStock: available, imageUrl: facItem.imageUrl || null }
+            : c
+        );
+      }
+      showTip(`Added to factory order: ${facItem.name}`);
+      return [
+        ...prev,
+        {
+          factoryId: facItem.id,
+          name: facItem.name,
+          category: normalizeCategory(facItem.category),
+          emoji: facItem.emoji || getCategoryEmoji(facItem.category),
+          imageUrl: facItem.imageUrl || null,
+          wholesalePrice: Number(facItem.wholesalePrice || 0),
+          suggestedSellPrice: Number(facItem.suggestedSellPrice || 0),
+          maxStock: available,
+          qty: Math.min(5, available),
+        },
+      ];
+    });
+  };
+
+  const updateFactoryCartQty = (factoryId, delta) => {
+    setFactoryCart((prev) =>
+      prev
+        .map((c) => {
+          if (c.factoryId !== factoryId) return c;
+          const liveFac = factoryItems.find((f) => f.id === factoryId);
+          const maxAllowed = liveFac ? Number(liveFac.stock || 0) : c.maxStock;
+          const nextQty = Math.min(maxAllowed, c.qty + delta);
+          return { ...c, qty: nextQty, maxStock: maxAllowed };
+        })
+        .filter((c) => c.qty > 0)
+    );
+  };
+
+  const setFactoryCartExactQty = (factoryId, rawVal) => {
+    const num = Number(rawVal);
+    if (Number.isNaN(num)) return;
+    setFactoryCart((prev) =>
+      prev
+        .map((c) => {
+          if (c.factoryId !== factoryId) return c;
+          const liveFac = factoryItems.find((f) => f.id === factoryId);
+          const maxAllowed = liveFac ? Number(liveFac.stock || 0) : c.maxStock;
+          const clamped = Math.max(0, Math.min(maxAllowed, Math.floor(num)));
+          return { ...c, qty: clamped, maxStock: maxAllowed };
+        })
+        .filter((c) => c.qty > 0)
+    );
+  };
+
+  const factoryCartTotalQty = factoryCart.reduce((s, c) => s + c.qty, 0);
+  const factoryCartTotalCost = factoryCart.reduce(
+    (s, c) => s + c.qty * Number(c.wholesalePrice || 0),
+    0
+  );
+
+  // Open interactive payment gateway (Bank credentials or TNG QR)
+  const handleStartFactoryGateway = (e) => {
+    e.preventDefault();
+    if (factoryCart.length === 0) return;
+
+    for (const item of factoryCart) {
+      const liveFac = factoryItems.find((f) => f.id === item.factoryId);
+      const curr = liveFac ? Number(liveFac.stock || 0) : 0;
+      if (curr < item.qty) {
+        showTip(`Factory stock changed: "${item.name}" only has ${curr} left`);
+        return;
+      }
+    }
+
+    const methodObj =
+      FACTORY_PAYMENT_METHODS.find((m) => m.id === factoryPayMethod) ||
+      FACTORY_PAYMENT_METHODS[0];
+
+    setFactoryCheckoutOpen(false);
+    setGatewayError("");
+    setBankUsername("");
+    setBankPassword("");
+    setGatewayModal({
+      step: "input",
+      methodObj,
+      amount: factoryCartTotalCost,
+      title: "Factory Wholesale Checkout",
+      onSuccessCallback: () => finalizeFactoryPurchase(methodObj),
+    });
+  };
+
+  const finalizeFactoryPurchase = async (methodObj) => {
+    setSubmitting(true);
+    try {
+      const now = new Date();
+      const todayStr = getLocalDateKey(now);
+      const batch = writeBatch(db);
+
+      let totalUnits = 0;
+      let totalSpent = 0;
+      let autoCreatedCount = 0;
+      let autoMergedCount = 0;
+
+      factoryCart.forEach((item) => {
+        const qty = Number(item.qty);
+        const unitCost = Number(item.wholesalePrice || 0);
+        const subtotal = Number((qty * unitCost).toFixed(2));
+        totalUnits += qty;
+        totalSpent += subtotal;
+
+        // 1. Deduct from GLOBAL shared factory stock
+        batch.update(doc(factoryCol, item.factoryId), {
+          stock: increment(-qty),
+          updatedAt: serverTimestamp(),
+        });
+
+        // 2. Check if current user already has this item in personal store
+        const existingPersonal = findMatchingPersonalProduct({
+          id: item.factoryId,
+          name: item.name,
+        });
+
+        let targetPersonalProductId;
+        if (existingPersonal) {
+          targetPersonalProductId = existingPersonal.id;
+          autoMergedCount += 1;
+          const mergePatch = {
+            stock: increment(qty),
+            costPrice: unitCost,
+            factoryItemId: item.factoryId,
+            updatedAt: serverTimestamp(),
+          };
+          if (!existingPersonal.imageUrl && item.imageUrl) {
+            mergePatch.imageUrl = item.imageUrl;
+          }
+          batch.update(doc(productsCol, existingPersonal.id), mergePatch);
+        } else {
+          const newProdRef = doc(productsCol);
+          targetPersonalProductId = newProdRef.id;
+          autoCreatedCount += 1;
+          batch.set(newProdRef, {
+            name: item.name,
+            imageUrl: item.imageUrl || null,
+            category: item.category,
+            stock: qty,
+            minStock: 5,
+            costPrice: unitCost,
+            sellPrice: item.suggestedSellPrice || Number((unitCost * 1.35).toFixed(2)),
+            factoryItemId: item.factoryId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // 3. Record personal Stock-In transaction log
+        const logRef = doc(logsCol);
+        const paymentDetail =
+          methodObj.type === "bank"
+            ? `${methodObj.id} (${selectedBank})`
+            : methodObj.id;
+
+        batch.set(logRef, {
+          productId: targetPersonalProductId,
+          productName: item.name,
+          category: item.category,
+          type: "in",
+          quantity: qty,
+          unitPrice: unitCost,
+          amount: subtotal,
+          paymentMethod: paymentDetail,
+          note: existingPersonal
+            ? `Factory restock (merged) · ${paymentDetail}`
+            : `Factory restock (new item added) · ${paymentDetail}`,
+          dateKey: todayStr,
+          createdAt: serverTimestamp(),
+        });
+      });
+
+      const roundedSpent = Number(totalSpent.toFixed(2));
+      batch.set(
+        doc(billsCol, todayStr),
+        {
+          dateKey: todayStr,
+          inCount: increment(totalUnits),
+          inAmount: increment(roundedSpent),
+          moveCount: increment(factoryCart.length),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      await batch.commit();
+
+      setFactoryCart([]);
+      setTab("stock");
+      showTip(
+        `Factory order paid! Factory stock deducted · ${autoMergedCount} existing updated, ${autoCreatedCount} new added to your store.`
+      );
+    } catch (err) {
+      console.error("Factory purchase failed:", err);
+      showTip("Factory checkout failed — check Firestore permissions");
+    } finally {
+      setSubmitting(false);
+      setGatewayModal(null);
+    }
+  };
+
+  // Handle user clicking "Authorize & Pay" inside the simulated Bank / QR modal
+  const handleConfirmGatewayStep = (e) => {
+    e.preventDefault();
+    if (!gatewayModal) return;
+
+    if (gatewayModal.methodObj.type === "bank") {
+      if (!bankUsername.trim() || !bankPassword.trim()) {
+        setGatewayError("Please enter your simulated online banking username and password.");
+        return;
+      }
+    }
+
+    setGatewayError("");
+    const callback = gatewayModal.onSuccessCallback;
+    setGatewayModal((prev) => (prev ? { ...prev, step: "processing" } : null));
+
+    setTimeout(() => {
+      setGatewayModal((prev) => (prev ? { ...prev, step: "approved" } : null));
+      setTimeout(() => {
+        if (callback) callback();
+      }, 750);
+    }, 1300);
+  };
+
+  // =========================================================
+  // Personal Store: Batch checkout cart & digital receipt
   // =========================================================
   const handleAddToCart = (product) => {
     const available = Number(product.stock || 0);
@@ -626,19 +1584,7 @@ function InventoryApp({ currentUser, onLogout }) {
   const cartTotalQty = cart.reduce((sum, item) => sum + item.qty, 0);
   const cartTotalAmount = cart.reduce((sum, item) => sum + item.qty * Number(item.unitPrice || 0), 0);
 
-  const handleCheckoutCart = async (e) => {
-    e.preventDefault();
-    if (cart.length === 0) return;
-
-    for (const item of cart) {
-      const liveProd = products.find((p) => p.id === item.productId);
-      const currentStock = liveProd ? Number(liveProd.stock || 0) : 0;
-      if (currentStock < item.qty) {
-        showTip(`Not enough stock for "${item.name}" (only ${currentStock} left) — adjust the quantity first`);
-        return;
-      }
-    }
-
+  const finalizeRetailCheckout = async (selectedMethodLabel) => {
     setSubmitting(true);
     try {
       const now = new Date();
@@ -676,9 +1622,10 @@ function InventoryApp({ currentUser, onLogout }) {
           quantity: item.qty,
           unitPrice,
           amount: subtotal,
-          note: `Receipt ${receiptNo} · ${buyer}`,
+          note: `Receipt ${receiptNo} · ${selectedMethodLabel} · ${buyer}`,
           receiptNo,
           buyerName: buyer,
+          paymentMethod: selectedMethodLabel,
           dateKey: targetDateKey,
           createdAt: serverTimestamp(),
         });
@@ -713,6 +1660,7 @@ function InventoryApp({ currentUser, onLogout }) {
         dateKey: targetDateKey,
         timeStr,
         buyer,
+        paymentMethod: selectedMethodLabel,
         items: receiptLines,
         totalQty: batchOutQty,
         totalAmount: roundedTotal,
@@ -720,14 +1668,57 @@ function InventoryApp({ currentUser, onLogout }) {
 
       setCart([]);
       setCustomerName("");
+      setPaymentMethod("FPX Online Banking");
       setCartModalOpen(false);
-      showTip(`Checkout complete! Recorded on the ${targetDateKey} bill and a receipt was generated`);
+      showTip(`Paid via ${selectedMethodLabel}! Receipt generated.`);
     } catch (err) {
       console.error(err);
       showTip("Batch checkout failed — please try again later");
     } finally {
       setSubmitting(false);
+      setGatewayModal(null);
     }
+  };
+
+  const handleCheckoutCart = async (e) => {
+    e.preventDefault();
+    if (cart.length === 0) return;
+
+    for (const item of cart) {
+      const liveProd = products.find((p) => p.id === item.productId);
+      const currentStock = liveProd ? Number(liveProd.stock || 0) : 0;
+      if (currentStock < item.qty) {
+        showTip(
+          `Not enough stock for "${item.name}" (only ${currentStock} left) — adjust the quantity first`
+        );
+        return;
+      }
+    }
+
+    if (paymentMethod === "Cash") {
+      await finalizeRetailCheckout("Cash");
+      return;
+    }
+
+    const methodObj =
+      FACTORY_PAYMENT_METHODS.find((m) =>
+        paymentMethod.includes("TNG") ? m.type === "qr" : m.id === paymentMethod
+      ) || FACTORY_PAYMENT_METHODS[0];
+
+    setCartModalOpen(false);
+    setGatewayError("");
+    setBankUsername("");
+    setBankPassword("");
+    setGatewayModal({
+      step: "input",
+      methodObj: { ...methodObj, id: paymentMethod },
+      amount: cartTotalAmount,
+      title: "Customer Checkout Payment",
+      onSuccessCallback: () =>
+        finalizeRetailCheckout(
+          methodObj.type === "bank" ? `${paymentMethod} (${selectedBank})` : paymentMethod
+        ),
+    });
   };
 
   const openReceiptFromLog = (targetLog) => {
@@ -748,6 +1739,7 @@ function InventoryApp({ currentUser, onLogout }) {
       dateKey: targetLog.dateKey || getLocalDateKey(),
       timeStr: "",
       buyer: targetLog.buyerName || "Walk-in customer",
+      paymentMethod: targetLog.paymentMethod || "",
       items,
       totalQty,
       totalAmount,
@@ -759,7 +1751,7 @@ function InventoryApp({ currentUser, onLogout }) {
     const itemLines = activeReceipt.items
       .map(
         (it, idx) =>
-          `${idx + 1}. ${it.name} × ${it.qty}  (@${formatMoney(it.unitPrice)}) = ${formatMoney(
+          `${idx + 1}. ${it.name} × ${it.qty}  (@RM ${formatMoney(it.unitPrice)}) = RM ${formatMoney(
             it.subtotal
           )}`
       )
@@ -770,12 +1762,15 @@ function InventoryApp({ currentUser, onLogout }) {
       `Receipt No.: ${activeReceipt.receiptNo}`,
       `Date: ${activeReceipt.dateKey} ${activeReceipt.timeStr}`,
       `Customer: ${activeReceipt.buyer}`,
+      activeReceipt.paymentMethod ? `Payment: ${activeReceipt.paymentMethod} (Paid ✓)` : null,
       `------------------------`,
       itemLines,
       `------------------------`,
-      `${activeReceipt.totalQty} items | Total: ${formatMoney(activeReceipt.totalAmount)}`,
+      `${activeReceipt.totalQty} items | Total: RM ${formatMoney(activeReceipt.totalAmount)}`,
       `Thank you for your purchase — come again soon ✨`,
-    ].join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
 
     try {
       if (navigator.clipboard?.writeText) {
@@ -790,7 +1785,7 @@ function InventoryApp({ currentUser, onLogout }) {
   };
 
   // =========================================================
-  // Per-product stock in / out modal logic (supports a custom date)
+  // Per-product stock in / out modal logic
   // =========================================================
   const populateActionPricing = (product, type, qtyValue = 1) => {
     const rawDefault = type === "in" ? product.costPrice : product.sellPrice;
@@ -809,6 +1804,7 @@ function InventoryApp({ currentUser, onLogout }) {
     setQtyInput(String(initialQty));
     populateActionPricing(product, type, initialQty);
     setNoteInput("");
+    setActionPaymentMethod("Cash");
   };
 
   const switchActionMode = (nextType) => {
@@ -1112,7 +2108,9 @@ function InventoryApp({ currentUser, onLogout }) {
 
       await batch.commit();
       setEditingLog(null);
-      showTip(`Record corrected — stock and bills recalculated automatically (${editingLog.productName})`);
+      showTip(
+        `Record corrected — stock and bills recalculated automatically (${editingLog.productName})`
+      );
     } catch (err) {
       console.error(err);
       showTip("Failed to update the record — please try again later");
@@ -1276,6 +2274,124 @@ function InventoryApp({ currentUser, onLogout }) {
     }
   };
 
+  const executeSingleStockMove = async (selectedMethodLabel) => {
+    if (!activeAction) return;
+    const { product, type } = activeAction;
+    const qty = Number(qtyInput);
+    const parsedUnitPrice = unitPriceInput.trim() === "" ? null : Number(unitPriceInput);
+    const parsedTotalAmount = totalAmountInput.trim() === "" ? 0 : Number(totalAmountInput);
+
+    setSubmitting(true);
+    try {
+      const now = new Date();
+      const targetDateKey = actionDate || getLocalDateKey(now);
+      const itemCategory = normalizeCategory(product.category);
+      const delta = type === "in" ? qty : -qty;
+      const roundedAmount = Number(parsedTotalAmount.toFixed(2));
+      const isOut = type === "out";
+
+      const receiptNo = isOut ? generateReceiptNo(targetDateKey) : null;
+      const buyer = noteInput.trim() || "Walk-in customer";
+      const timeStr = targetDateKey === getLocalDateKey(now) ? getTimeString(now) : "Backdated";
+
+      const batch = writeBatch(db);
+
+      const productPatch = {
+        stock: increment(delta),
+        updatedAt: serverTimestamp(),
+      };
+      if (parsedUnitPrice !== null) {
+        if (type === "in") productPatch.costPrice = parsedUnitPrice;
+        if (isOut) productPatch.sellPrice = parsedUnitPrice;
+      }
+      batch.update(doc(productsCol, product.id), productPatch);
+
+      const newLogRef = doc(logsCol);
+      const logPayload = {
+        productId: product.id,
+        productName: product.name,
+        category: itemCategory,
+        type,
+        quantity: qty,
+        unitPrice: parsedUnitPrice,
+        amount: totalAmountInput.trim() === "" ? null : roundedAmount,
+        note:
+          noteInput.trim() ||
+          (type === "in" ? "Stock-in restock" : `Receipt ${receiptNo} · ${selectedMethodLabel}`),
+        dateKey: targetDateKey,
+        createdAt: serverTimestamp(),
+      };
+
+      if (isOut) {
+        logPayload.receiptNo = receiptNo;
+        logPayload.buyerName = buyer;
+        logPayload.paymentMethod = selectedMethodLabel;
+      }
+
+      batch.set(newLogRef, logPayload);
+
+      const billUpdate =
+        type === "in"
+          ? {
+              dateKey: targetDateKey,
+              inCount: increment(qty),
+              inAmount: increment(roundedAmount),
+              moveCount: increment(1),
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              dateKey: targetDateKey,
+              outCount: increment(qty),
+              outAmount: increment(roundedAmount),
+              moveCount: increment(1),
+              updatedAt: serverTimestamp(),
+            };
+      batch.set(doc(billsCol, targetDateKey), billUpdate, { merge: true });
+
+      await batch.commit();
+
+      if (isOut) {
+        const effectiveUnitPrice =
+          parsedUnitPrice !== null ? parsedUnitPrice : Number((roundedAmount / qty).toFixed(2));
+        setActiveReceipt({
+          receiptNo,
+          dateKey: targetDateKey,
+          timeStr,
+          buyer,
+          paymentMethod: selectedMethodLabel,
+          items: [
+            {
+              name: product.name,
+              category: itemCategory,
+              qty,
+              unitPrice: effectiveUnitPrice,
+              subtotal: roundedAmount,
+            },
+          ],
+          totalQty: qty,
+          totalAmount: roundedAmount,
+        });
+      }
+
+      setActiveAction(null);
+      setQtyInput("1");
+      setUnitPriceInput("");
+      setTotalAmountInput("");
+      setNoteInput("");
+      showTip(
+        type === "in"
+          ? `Stock-in +${qty} recorded (${product.name} · ${targetDateKey})`
+          : `Paid via ${selectedMethodLabel}! Receipt generated.`
+      );
+    } catch (err) {
+      console.error(err);
+      showTip("Operation failed — please try again later");
+    } finally {
+      setSubmitting(false);
+      setGatewayModal(null);
+    }
+  };
+
   const handleConfirmStockMove = async (e) => {
     e.preventDefault();
     if (!activeAction) return;
@@ -1302,112 +2418,31 @@ function InventoryApp({ currentUser, onLogout }) {
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const now = new Date();
-      const targetDateKey = actionDate || getLocalDateKey(now);
-      const itemCategory = normalizeCategory(product.category);
-      const delta = type === "in" ? qty : -qty;
-      const roundedAmount = Number(parsedTotalAmount.toFixed(2));
-      const isOut = type === "out";
-
-      // 单品 Stock Out 也生成收据编号
-      const receiptNo = isOut ? generateReceiptNo(targetDateKey) : null;
-      const buyer = noteInput.trim() || "Walk-in customer";
-      const timeStr = targetDateKey === getLocalDateKey(now) ? getTimeString(now) : "Backdated";
-
-      const batch = writeBatch(db);
-
-      const productPatch = {
-        stock: increment(delta),
-        updatedAt: serverTimestamp(),
-      };
-      if (parsedUnitPrice !== null) {
-        if (type === "in") productPatch.costPrice = parsedUnitPrice;
-        if (isOut) productPatch.sellPrice = parsedUnitPrice;
-      }
-      batch.update(doc(productsCol, product.id), productPatch);
-
-      const newLogRef = doc(logsCol);
-      const logPayload = {
-        productId: product.id,
-        productName: product.name,
-        category: itemCategory,
-        type,
-        quantity: qty,
-        unitPrice: parsedUnitPrice,
-        amount: totalAmountInput.trim() === "" ? null : roundedAmount,
-        note: noteInput.trim() || (type === "in" ? "Stock-in restock" : `Receipt ${receiptNo}`),
-        dateKey: targetDateKey,
-        createdAt: serverTimestamp(),
-      };
-
-      if (isOut) {
-        logPayload.receiptNo = receiptNo;
-        logPayload.buyerName = buyer;
-      }
-
-      batch.set(newLogRef, logPayload);
-
-      const billUpdate =
-        type === "in"
-          ? {
-              dateKey: targetDateKey,
-              inCount: increment(qty),
-              inAmount: increment(roundedAmount),
-              moveCount: increment(1),
-              updatedAt: serverTimestamp(),
-            }
-          : {
-              dateKey: targetDateKey,
-              outCount: increment(qty),
-              outAmount: increment(roundedAmount),
-              moveCount: increment(1),
-              updatedAt: serverTimestamp(),
-            };
-      batch.set(doc(billsCol, targetDateKey), billUpdate, { merge: true });
-
-      await batch.commit();
-
-      // Stock Out 完成后直接弹出电子收据
-      if (isOut) {
-        const effectiveUnitPrice =
-          parsedUnitPrice !== null ? parsedUnitPrice : Number((roundedAmount / qty).toFixed(2));
-        setActiveReceipt({
-          receiptNo,
-          dateKey: targetDateKey,
-          timeStr,
-          buyer,
-          items: [
-            {
-              name: product.name,
-              category: itemCategory,
-              qty,
-              unitPrice: effectiveUnitPrice,
-              subtotal: roundedAmount,
-            },
-          ],
-          totalQty: qty,
-          totalAmount: roundedAmount,
-        });
-      }
-
-      setActiveAction(null);
-      setQtyInput("1");
-      setUnitPriceInput("");
-      setTotalAmountInput("");
-      setNoteInput("");
-      showTip(
-        type === "in"
-          ? `Stock-in +${qty} recorded (${product.name} · ${targetDateKey})`
-          : `Stock-out -${qty} recorded & receipt generated (${product.name})`
-      );
-    } catch (err) {
-      console.error(err);
-      showTip("Operation failed — please try again later");
-    } finally {
-      setSubmitting(false);
+    if (type === "in" || actionPaymentMethod === "Cash") {
+      await executeSingleStockMove(actionPaymentMethod);
+      return;
     }
+
+    const methodObj =
+      FACTORY_PAYMENT_METHODS.find((m) =>
+        actionPaymentMethod.includes("TNG") ? m.type === "qr" : m.id === actionPaymentMethod
+      ) || FACTORY_PAYMENT_METHODS[0];
+
+    setGatewayError("");
+    setBankUsername("");
+    setBankPassword("");
+    setGatewayModal({
+      step: "input",
+      methodObj: { ...methodObj, id: actionPaymentMethod },
+      amount: parsedTotalAmount,
+      title: "Customer Stock-Out Payment",
+      onSuccessCallback: () =>
+        executeSingleStockMove(
+          methodObj.type === "bank"
+            ? `${actionPaymentMethod} (${selectedBank})`
+            : actionPaymentMethod
+        ),
+    });
   };
 
   // One-tap low-stock restock list copy
@@ -1458,8 +2493,13 @@ function InventoryApp({ currentUser, onLogout }) {
     Snacks: products.filter((p) => normalizeCategory(p.category) === "Snacks").length,
     Drinks: products.filter((p) => normalizeCategory(p.category) === "Drinks").length,
     Supplies: products.filter((p) => normalizeCategory(p.category) === "Supplies").length,
-    Others: products.filter((p) => !CATEGORIES.slice(0, 3).includes(normalizeCategory(p.category))).length,
+    Others: products.filter((p) => !CATEGORIES.slice(0, 3).includes(normalizeCategory(p.category)))
+      .length,
   };
+
+  const filteredFactoryItems = factoryItems.filter((item) =>
+    factoryCategory === "All" ? true : normalizeCategory(item.category) === factoryCategory
+  );
 
   const filteredProducts = products
     .filter((p) => {
@@ -1497,9 +2537,7 @@ function InventoryApp({ currentUser, onLogout }) {
   const todayOutAmount = Number(todayBill?.outAmount || 0);
   const todayInAmount = Number(todayBill?.inAmount || 0);
 
-  // =========================================================
-  // 7-day sales & purchase trend aggregation
-  // =========================================================
+  // 7-day trend
   const billMap = new Map(bills.map((b) => [b.dateKey || b.id, b]));
   const last7Keys = getLastNDaysKeys(7);
   const trend7Days = last7Keys.map((dk) => {
@@ -1524,7 +2562,7 @@ function InventoryApp({ currentUser, onLogout }) {
     trend7Days.find((d) => d.dateKey === selectedTrendDate) ||
     trend7Days[trend7Days.length - 1];
 
-  // Best-seller & top-profit leaderboard calculations
+  // Leaderboard
   const productMap = new Map(products.map((p) => [p.id, p]));
   const salesStatsMap = new Map();
 
@@ -1580,7 +2618,6 @@ function InventoryApp({ currentUser, onLogout }) {
     (p) => Number(p.stock || 0) > 0 && !allTimeSoldIds.has(p.id)
   );
 
-  // Modal previews
   const activeQtyNum = Number(qtyInput);
   const validQtyNum = Number.isInteger(activeQtyNum) && activeQtyNum > 0 ? activeQtyNum : 0;
   const afterStockPreview = activeAction
@@ -1599,11 +2636,16 @@ function InventoryApp({ currentUser, onLogout }) {
       : null;
 
   const navItems = [
-    { key: "stock", icon: "🧺", label: "Stock" },
+    { key: "factory", icon: "🏭", label: "Factory" },
+    { key: "stock", icon: "🧺", label: "My Stock" },
     { key: "add", icon: "✨", label: "Add" },
     { key: "bills", icon: "🧾", label: "Bills" },
     { key: "logs", icon: "📝", label: "Logs" },
   ];
+
+  const selectedFactoryMethodObj =
+    FACTORY_PAYMENT_METHODS.find((m) => m.id === factoryPayMethod) ||
+    FACTORY_PAYMENT_METHODS[0];
 
   return (
     <div className="pastel-shell">
@@ -1612,7 +2654,7 @@ function InventoryApp({ currentUser, onLogout }) {
       <div className="bg-blob bg-blob-3" aria-hidden="true" />
 
       <div className="app-container">
-        {/* Cream-style top brand bar */}
+        {/* Top brand bar */}
         <header className="cute-header">
           <div className="brand-wrap">
             <div className="brand-mascot" aria-hidden="true">
@@ -1643,7 +2685,7 @@ function InventoryApp({ currentUser, onLogout }) {
                   Live cloud sync
                 </span>
               </div>
-              <p className="brand-subtitle">Pastel bookkeeping · Batch checkout with receipts</p>
+              <p className="brand-subtitle">Shared Factory Wholesale + Personal Shop Ledger</p>
             </div>
           </div>
 
@@ -1681,10 +2723,10 @@ function InventoryApp({ currentUser, onLogout }) {
           </div>
         )}
 
-        {/* Macaron summary dashboard */}
+        {/* Summary dashboard */}
         <section className="summary-grid" aria-label="Stock and today's summary">
           <div className="summary-card summary-card--lemon">
-            <div className="summary-label">🧺 In-stock products</div>
+            <div className="summary-label">🧺 My in-stock products</div>
             <div className="summary-value">{inStockProductsCount}</div>
             <div className="summary-sub">
               {totalStockUnits} units / {products.length} products
@@ -1722,12 +2764,144 @@ function InventoryApp({ currentUser, onLogout }) {
 
           <div className="summary-card summary-card--lavender">
             <div className="summary-label">🏷️ Inventory cost value</div>
-            <div className="summary-value">{formatMoney(totalInventoryCostValue)}</div>
+            <div className="summary-value">RM {formatMoney(totalInventoryCostValue)}</div>
             <div className="summary-sub">Estimated from current stock × cost price</div>
           </div>
         </section>
 
-        {/* Tab 1: stock list */}
+        {/* =========================================================
+            TAB 0: SHARED FACTORY STORE (Read-Only Browsing & Purchasing for Buyers)
+           ========================================================= */}
+        {tab === "factory" && (
+          <div>
+            <div className="restock-banner">
+              <span className="restock-banner-text">
+                🏭 <strong>Central Wholesale Factory Store</strong> — Live shared inventory across
+                all users. Order wholesale items here to automatically restock your shop!
+              </span>
+            </div>
+
+            <div className="toolbar-wrap">
+              <div className="category-pills" role="tablist" aria-label="Factory category filter">
+                {["All", ...CATEGORIES].map((cat) => {
+                  const active = factoryCategory === cat;
+                  const count =
+                    cat === "All"
+                      ? factoryItems.length
+                      : factoryItems.filter((i) => normalizeCategory(i.category) === cat).length;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFactoryCategory(cat)}
+                      className={`cat-pill ${active ? "is-active" : ""}`}
+                    >
+                      <span>{getCategoryEmoji(cat)}</span>
+                      <span>{CATEGORY_META[cat].label}</span>
+                      <span className="cat-pill-count">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="product-grid">
+              {filteredFactoryItems.map((fac) => {
+                const facStock = Number(fac.stock || 0);
+                const itemCat = normalizeCategory(fac.category);
+                const matchedPersonal = findMatchingPersonalProduct(fac);
+                const inOrderItem = factoryCart.find((c) => c.factoryId === fac.id);
+
+                return (
+                  <article key={fac.id} className="product-card">
+                    <div className={`product-media product-media--${itemCat}`}>
+                      {fac.imageUrl ? (
+                        <img src={fac.imageUrl} alt={fac.name} loading="lazy" />
+                      ) : (
+                        <div className="product-media-ph">{fac.emoji || getCategoryEmoji(itemCat)}</div>
+                      )}
+                      <span
+                        className="media-flag"
+                        style={{
+                          background: matchedPersonal ? "#10b981" : "#4f46e5",
+                          color: "#ffffff",
+                        }}
+                      >
+                        {matchedPersonal
+                          ? `In your shop (${matchedPersonal.stock} pcs)`
+                          : "New to your shop"}
+                      </span>
+                    </div>
+
+                    <div className="product-info">
+                      <div className="product-card-top">
+                        <div className="product-title-area">
+                          <div className="product-name-row">
+                            <span className="product-name">{fac.name}</span>
+                            <span className={`badge-pill badge-cat--${itemCat}`}>
+                              {getCategoryEmoji(itemCat)} {CATEGORY_META[itemCat].label}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="stock-meter-wrap">
+                        <div className="stock-meter-top">
+                          <span>
+                            🏭 Factory stock <strong>{facStock}</strong> units
+                          </span>
+                          <span>Shared live</span>
+                        </div>
+                        <div className="stock-bar-track">
+                          <div
+                            className="stock-bar-fill"
+                            style={{
+                              width: `${Math.min(100, Math.max(8, Math.round((facStock / 800) * 100)))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="price-tags-row">
+                        <span className="price-tag price-tag--in">
+                          Factory Wholesale RM {formatMoney(fac.wholesalePrice)}
+                        </span>
+                        <span className="price-tag price-tag--out">
+                          RRP RM {formatMoney(fac.suggestedSellPrice)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="product-actions-row--3" style={{ gridTemplateColumns: "1fr" }}>
+                      <button
+                        type="button"
+                        onClick={() => handleAddFactoryToCart(fac)}
+                        disabled={facStock <= 0}
+                        className={`cart-add-btn ${inOrderItem ? "in-cart" : ""}`}
+                        style={{ width: "100%", justifyContent: "center", padding: "10px 12px" }}
+                      >
+                        <span>🛒</span>
+                        <span>
+                          {facStock <= 0
+                            ? "Factory Out of Stock"
+                            : inOrderItem
+                            ? `In Factory Order (${inOrderItem.qty} pcs) · + Add More`
+                            : matchedPersonal
+                            ? "+ Order Restock (Auto-Merges)"
+                            : "+ Order & Auto-Add to My Store"}
+                        </span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================
+            TAB 1: MY PERSONAL STORE STOCK
+           ========================================================= */}
         {tab === "stock" && (
           <div>
             {lowStockCount > 0 && (
@@ -1804,11 +2978,11 @@ function InventoryApp({ currentUser, onLogout }) {
 
             {filteredProducts.length === 0 ? (
               <div className="empty-card">
-                <div className="empty-emoji">🫧</div>
-                <div className="empty-title">No products match the current filters</div>
+                <div className="empty-emoji">🏭</div>
+                <div className="empty-title">No products in your store yet</div>
                 <div className="empty-desc">
-                  Try switching category pills, clearing the search, or adding a product from the
-                  Add tab.
+                  Go to the <strong>Factory</strong> tab to buy wholesale items — they will be
+                  automatically added here!
                 </div>
               </div>
             ) : (
@@ -1957,7 +3131,7 @@ function InventoryApp({ currentUser, onLogout }) {
           </div>
         )}
 
-        {/* Tab 2: add new product (custom stock-in date supported) */}
+        {/* Tab 2: add new product */}
         {tab === "add" && (
           <form onSubmit={handleAddProduct} className="form-card">
             <h2 className="section-heading">✨ Add New Product</h2>
@@ -2104,16 +3278,15 @@ function InventoryApp({ currentUser, onLogout }) {
           </form>
         )}
 
-        {/* Tab 3: 7-day trend chart + leaderboard + daily bills */}
+        {/* Tab 3: bills & trends */}
         {tab === "bills" && (
           <div>
-            {/* 📊 7-day sales & purchase trend chart */}
             <section className="trend-section" aria-label="7-day sales and purchase trend">
               <div className="trend-header">
                 <div className="trend-title-wrap">
                   <h2 className="trend-title">📊 7-Day Sales & Purchases Trend</h2>
                   <span className="trend-subtitle">
-                    Tap any bar to see that day's breakdown (backdated entries aggregate automatically)
+                    Tap any bar to see that day's breakdown
                   </span>
                 </div>
               </div>
@@ -2122,13 +3295,13 @@ function InventoryApp({ currentUser, onLogout }) {
                 <div className="trend-kpi-box">
                   <div className="trend-kpi-label">7-day sales</div>
                   <div className="trend-kpi-val trend-kpi-val--out">
-                    +{formatMoney(week7OutTotal)}
+                    +RM {formatMoney(week7OutTotal)}
                   </div>
                 </div>
                 <div className="trend-kpi-box">
                   <div className="trend-kpi-label">7-day purchases</div>
                   <div className="trend-kpi-val trend-kpi-val--in">
-                    -{formatMoney(week7InTotal)}
+                    -RM {formatMoney(week7InTotal)}
                   </div>
                 </div>
                 <div className="trend-kpi-box">
@@ -2139,8 +3312,8 @@ function InventoryApp({ currentUser, onLogout }) {
                     }`}
                   >
                     {week7NetTotal >= 0
-                      ? `+${formatMoney(week7NetTotal)}`
-                      : formatMoney(week7NetTotal)}
+                      ? `+RM ${formatMoney(week7NetTotal)}`
+                      : `-RM ${formatMoney(Math.abs(week7NetTotal))}`}
                   </div>
                 </div>
               </div>
@@ -2180,12 +3353,12 @@ function InventoryApp({ currentUser, onLogout }) {
                         <div
                           className="trend-bar trend-bar--out"
                           style={{ height: `${outHeight}px` }}
-                          title={`Sales: ${formatMoney(day.outAmt)}`}
+                          title={`Sales: RM ${formatMoney(day.outAmt)}`}
                         />
                         <div
                           className="trend-bar trend-bar--in"
                           style={{ height: `${inHeight}px` }}
-                          title={`Purchases: ${formatMoney(day.inAmt)}`}
+                          title={`Purchases: RM ${formatMoney(day.inAmt)}`}
                         />
                       </div>
                       <span className={`trend-day-label ${isToday ? "is-today" : ""}`}>
@@ -2204,24 +3377,24 @@ function InventoryApp({ currentUser, onLogout }) {
                   <span>
                     Sales{" "}
                     <strong style={{ color: "var(--macaron-peach-deep)" }}>
-                      +{formatMoney(activeTrendDay.outAmt)}
+                      +RM {formatMoney(activeTrendDay.outAmt)}
                     </strong>{" "}
                     · Purchases{" "}
                     <strong style={{ color: "var(--macaron-mint-deep)" }}>
-                      -{formatMoney(activeTrendDay.inAmt)}
+                      -RM {formatMoney(activeTrendDay.inAmt)}
                     </strong>{" "}
                     · Net{" "}
                     <strong>
                       {activeTrendDay.netAmt >= 0
-                        ? `+${formatMoney(activeTrendDay.netAmt)}`
-                        : formatMoney(activeTrendDay.netAmt)}
+                        ? `+RM ${formatMoney(activeTrendDay.netAmt)}`
+                        : `-RM ${formatMoney(Math.abs(activeTrendDay.netAmt))}`}
                     </strong>
                   </span>
                 </div>
               )}
             </section>
 
-            {/* 🏆 Best-seller & top-profit leaderboard */}
+            {/* Leaderboard */}
             <section className="ranking-section" aria-label="Best-seller leaderboard">
               <div className="ranking-header">
                 <div className="ranking-title-group">
@@ -2271,9 +3444,7 @@ function InventoryApp({ currentUser, onLogout }) {
 
               {rankedItems.length === 0 ? (
                 <div className="empty-desc" style={{ padding: "12px 4px", textAlign: "center" }}>
-                  {rankScope === "today"
-                    ? "No sales recorded today yet — complete a sale to hit the leaderboard!"
-                    : "No sales data yet — record a stock-out and the leaderboard builds itself!"}
+                  No sales data yet — record a stock-out and the leaderboard builds itself!
                 </div>
               ) : (
                 <div className="ranking-list">
@@ -2310,7 +3481,7 @@ function InventoryApp({ currentUser, onLogout }) {
                           >
                             {rankMetric === "qty"
                               ? `Sold ${item.totalQty} units`
-                              : `Profit ${item.totalProfit >= 0 ? "+" : ""}${formatMoney(
+                              : `Profit ${item.totalProfit >= 0 ? "+" : ""}RM ${formatMoney(
                                   item.totalProfit
                                 )}`}
                           </span>
@@ -2327,7 +3498,7 @@ function InventoryApp({ currentUser, onLogout }) {
 
                         <div className="rank-item-sub">
                           <span>
-                            {item.orderCount} orders · Revenue {formatMoney(item.totalRevenue)}
+                            {item.orderCount} orders · Revenue RM {formatMoney(item.totalRevenue)}
                           </span>
                           <span>
                             {item.currentStock !== null
@@ -2344,146 +3515,130 @@ function InventoryApp({ currentUser, onLogout }) {
               {zeroSalesProducts.length > 0 && (
                 <div className="slow-moving-tip">
                   ❄️ Slow movers: <strong>{zeroSalesProducts.length}</strong> in-stock product(s)
-                  have never sold (e.g.{" "}
-                  {zeroSalesProducts
-                    .slice(0, 2)
-                    .map((p) => p.name)
-                    .join(", ")}
-                  {zeroSalesProducts.length > 2 ? ", etc." : ""}) — consider better placement or a
-                  promotion.
+                  have never sold.
                 </div>
               )}
             </section>
 
-            {/* Daily bill cards */}
+            {/* Daily bills */}
             <div className="bills-grid">
-              {bills.length === 0 ? (
-                <div className="empty-card" style={{ gridColumn: "1 / -1" }}>
-                  <div className="empty-emoji">🧾</div>
-                  <div className="empty-title">No daily bills yet</div>
-                  <div className="empty-desc">
-                    Stock-ins and stock-outs are aggregated onto their date's bill automatically.
-                  </div>
-                </div>
-              ) : (
-                bills.map((bill) => {
-                  const dateLabel = bill.dateKey || bill.id;
-                  const inAmt = Number(bill.inAmount || 0);
-                  const outAmt = Number(bill.outAmount || 0);
-                  const inQty = Number(bill.inCount || 0);
-                  const outQty = Number(bill.outCount || 0);
-                  const moves = Number(bill.moveCount || 0);
-                  const netCashflow = outAmt - inAmt;
-                  const totalFlow = outAmt + inAmt;
-                  const outPercent = totalFlow > 0 ? Math.round((outAmt / totalFlow) * 100) : 50;
-                  const isToday = dateLabel === todayKey;
-                  const isExpanded = expandedBillId === bill.id;
-                  const dayLogs = isExpanded
-                    ? logs.filter((l) => l.dateKey === dateLabel)
-                    : [];
+              {bills.map((bill) => {
+                const dateLabel = bill.dateKey || bill.id;
+                const inAmt = Number(bill.inAmount || 0);
+                const outAmt = Number(bill.outAmount || 0);
+                const inQty = Number(bill.inCount || 0);
+                const outQty = Number(bill.outCount || 0);
+                const moves = Number(bill.moveCount || 0);
+                const netCashflow = outAmt - inAmt;
+                const totalFlow = outAmt + inAmt;
+                const outPercent = totalFlow > 0 ? Math.round((outAmt / totalFlow) * 100) : 50;
+                const isToday = dateLabel === todayKey;
+                const isExpanded = expandedBillId === bill.id;
+                const dayLogs = isExpanded ? logs.filter((l) => l.dateKey === dateLabel) : [];
 
-                  return (
-                    <article
-                      key={bill.id}
-                      className={`bill-card ${isToday ? "bill-card--today" : ""}`}
-                    >
-                      <div className="bill-header">
-                        <div className="bill-date">
-                          <span>📅 {dateLabel}</span>
-                          {isToday && <span className="today-badge">Today</span>}
-                        </div>
-                        <span className="bill-moves-pill">{moves} moves</span>
+                return (
+                  <article
+                    key={bill.id}
+                    className={`bill-card ${isToday ? "bill-card--today" : ""}`}
+                  >
+                    <div className="bill-header">
+                      <div className="bill-date">
+                        <span>📅 {dateLabel}</span>
+                        {isToday && <span className="today-badge">Today</span>}
                       </div>
+                      <span className="bill-moves-pill">{moves} moves</span>
+                    </div>
 
-                      <div className="bill-metrics">
-                        <div className="bill-metric-box bill-metric-box--out">
-                          <div>📤 Sold {outQty} units</div>
-                          <div className="bill-metric-amt">+{formatMoney(outAmt)}</div>
-                        </div>
-                        <div className="bill-metric-box bill-metric-box--in">
-                          <div>📥 Purchased {inQty} units</div>
-                          <div className="bill-metric-amt">-{formatMoney(inAmt)}</div>
-                        </div>
+                    <div className="bill-metrics">
+                      <div className="bill-metric-box bill-metric-box--out">
+                        <div>📤 Sold {outQty} units</div>
+                        <div className="bill-metric-amt">+RM {formatMoney(outAmt)}</div>
                       </div>
-
-                      {totalFlow > 0 && (
-                        <div className="ratio-bar" title={`Sales share ${outPercent}%`}>
-                          <div className="ratio-bar-out" style={{ width: `${outPercent}%` }} />
-                          <div className="ratio-bar-in" style={{ width: `${100 - outPercent}%` }} />
-                        </div>
-                      )}
-
-                      <div className="bill-footer">
-                        <span
-                          className={`net-pill ${
-                            netCashflow >= 0 ? "net-pill--pos" : "net-pill--neg"
-                          }`}
-                        >
-                          Net{" "}
-                          {netCashflow >= 0
-                            ? `+${formatMoney(netCashflow)}`
-                            : formatMoney(netCashflow)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedBillId((prev) => (prev === bill.id ? null : bill.id))
-                          }
-                          className="bill-expand-btn"
-                        >
-                          {isExpanded ? "Hide details ▲" : "View day's details ▼"}
-                        </button>
+                      <div className="bill-metric-box bill-metric-box--in">
+                        <div>📥 Purchased {inQty} units</div>
+                        <div className="bill-metric-amt">-RM {formatMoney(inAmt)}</div>
                       </div>
+                    </div>
 
-                      {isExpanded && (
-                        <div className="bill-day-logs">
-                          {dayLogs.length === 0 ? (
-                            <div className="empty-desc">No records for this day</div>
-                          ) : (
-                            dayLogs.map((dl) => (
-                              <div key={dl.id} className="mini-log-row">
-                                <span>
-                                  <strong>
-                                    {dl.type === "in" ? `+${dl.quantity}` : `-${dl.quantity}`}
-                                  </strong>{" "}
-                                  {dl.productName}
+                    {totalFlow > 0 && (
+                      <div className="ratio-bar" title={`Sales share ${outPercent}%`}>
+                        <div className="ratio-bar-out" style={{ width: `${outPercent}%` }} />
+                        <div className="ratio-bar-in" style={{ width: `${100 - outPercent}%` }} />
+                      </div>
+                    )}
+
+                    <div className="bill-footer">
+                      <span
+                        className={`net-pill ${
+                          netCashflow >= 0 ? "net-pill--pos" : "net-pill--neg"
+                        }`}
+                      >
+                        Net{" "}
+                        {netCashflow >= 0
+                          ? `+RM ${formatMoney(netCashflow)}`
+                          : `-RM ${formatMoney(Math.abs(netCashflow))}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedBillId((prev) => (prev === bill.id ? null : bill.id))
+                        }
+                        className="bill-expand-btn"
+                      >
+                        {isExpanded ? "Hide details ▲" : "View day's details ▼"}
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="bill-day-logs">
+                        {dayLogs.length === 0 ? (
+                          <div className="empty-desc">No records for this day</div>
+                        ) : (
+                          dayLogs.map((dl) => (
+                            <div key={dl.id} className="mini-log-row">
+                              <span>
+                                <strong>
+                                  {dl.type === "in" ? `+${dl.quantity}` : `-${dl.quantity}`}
+                                </strong>{" "}
+                                {dl.productName}
+                              </span>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <span
+                                  className={
+                                    dl.type === "in"
+                                      ? "log-amount-text--in"
+                                      : "log-amount-text--out"
+                                  }
+                                  style={{ fontWeight: 800 }}
+                                >
+                                  {dl.amount != null
+                                    ? `${dl.type === "in" ? "In" : "Out"} RM ${formatMoney(
+                                        dl.amount
+                                      )}`
+                                    : dl.note || "-"}
                                 </span>
-                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                  <span
-                                    className={
-                                      dl.type === "in"
-                                        ? "log-amount-text--in"
-                                        : "log-amount-text--out"
-                                    }
-                                    style={{ fontWeight: 800 }}
-                                  >
-                                    {dl.amount != null
-                                      ? `${dl.type === "in" ? "In" : "Out"} ${formatMoney(dl.amount)}`
-                                      : dl.note || "-"}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditLogModal(dl)}
-                                    className="log-mini-btn"
-                                    style={{ padding: "2px 8px", fontSize: 11 }}
-                                  >
-                                    ✎ Edit
-                                  </button>
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditLogModal(dl)}
+                                  className="log-mini-btn"
+                                  style={{ padding: "2px 8px", fontSize: 11 }}
+                                >
+                                  ✎ Edit
+                                </button>
                               </div>
-                            ))
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })
-              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* Tab 4: stock in / out transaction logs */}
+        {/* Tab 4: transaction logs */}
         {tab === "logs" && (
           <div>
             <div className="log-filter-bar">
@@ -2509,8 +3664,7 @@ function InventoryApp({ currentUser, onLogout }) {
                 <div className="empty-emoji">📝</div>
                 <div className="empty-title">No stock transactions yet</div>
                 <div className="empty-desc">
-                  On the Stock tab, tap "+ Stock In", "- Stock Out", or "🛒 Add to Bag" to create
-                  records.
+                  Order from the Factory tab or record stock-in / stock-out on My Stock.
                 </div>
               </div>
             ) : (
@@ -2533,7 +3687,9 @@ function InventoryApp({ currentUser, onLogout }) {
                           </span>
                           <strong>{log.productName}</strong>
                           {log.category && (
-                            <span className={`badge-pill badge-cat--${normalizeCategory(log.category)}`}>
+                            <span
+                              className={`badge-pill badge-cat--${normalizeCategory(log.category)}`}
+                            >
                               {getCategoryEmoji(normalizeCategory(log.category))}{" "}
                               {CATEGORY_META[normalizeCategory(log.category)].label}
                             </span>
@@ -2546,7 +3702,9 @@ function InventoryApp({ currentUser, onLogout }) {
                               isIn ? "log-amount-text--in" : "log-amount-text--out"
                             }`}
                           >
-                            {isIn ? `-${formatMoney(log.amount)}` : `+${formatMoney(log.amount)}`}
+                            {isIn
+                              ? `-RM ${formatMoney(log.amount)}`
+                              : `+RM ${formatMoney(log.amount)}`}
                           </span>
                         )}
                       </div>
@@ -2555,9 +3713,10 @@ function InventoryApp({ currentUser, onLogout }) {
                         <span>📅 {log.dateKey || "-"}</span>
                         {log.unitPrice != null && Number(log.unitPrice) >= 0 && (
                           <span>
-                            {isIn ? "Cost price" : "Selling price"} {formatMoney(log.unitPrice)}
+                            {isIn ? "Cost price" : "Selling price"} RM {formatMoney(log.unitPrice)}
                           </span>
                         )}
+                        {log.paymentMethod && <span>💳 {log.paymentMethod}</span>}
                         <span>Note: {log.note || "-"}</span>
                       </div>
 
@@ -2588,12 +3747,31 @@ function InventoryApp({ currentUser, onLogout }) {
         )}
       </div>
 
-      {/* Floating cart checkout bar */}
+      {/* Floating Factory Order Bar */}
+      {factoryCart.length > 0 && tab === "factory" && (
+        <div className="floating-cart-bar">
+          <div className="floating-cart-info">
+            <span className="floating-cart-badge">🏭 {factoryCartTotalQty} units</span>
+            <span className="floating-cart-total">
+              Wholesale RM {formatMoney(factoryCartTotalCost)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFactoryCheckoutOpen(true)}
+            className="floating-cart-btn"
+          >
+            Pay Factory → Sync Stock
+          </button>
+        </div>
+      )}
+
+      {/* Floating Retail Cart Checkout Bar */}
       {cart.length > 0 && tab === "stock" && (
         <div className="floating-cart-bar">
           <div className="floating-cart-info">
             <span className="floating-cart-badge">🛒 {cartTotalQty} items</span>
-            <span className="floating-cart-total">Total {formatMoney(cartTotalAmount)}</span>
+            <span className="floating-cart-total">Total RM {formatMoney(cartTotalAmount)}</span>
           </div>
           <button type="button" onClick={openCartDrawer} className="floating-cart-btn">
             Checkout → receipt
@@ -2618,7 +3796,337 @@ function InventoryApp({ currentUser, onLogout }) {
         </div>
       </nav>
 
-      {/* Batch cart checkout drawer (custom date supported) */}
+      {/* =========================================================
+          FACTORY WHOLESALE CHECKOUT MODAL (Cash Disabled)
+         ========================================================= */}
+      {factoryCheckoutOpen && (
+        <div
+          className="modal-overlay"
+          onClick={() => setFactoryCheckoutOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Factory wholesale checkout"
+        >
+          <form
+            onSubmit={handleStartFactoryGateway}
+            onClick={(e) => e.stopPropagation()}
+            className="modal-sheet"
+          >
+            <div className="sheet-handle" aria-hidden="true" />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 className="section-heading">🏭 Factory Wholesale Order</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setFactoryCart([]);
+                  setFactoryCheckoutOpen(false);
+                }}
+                className="log-mini-btn log-mini-btn--danger"
+              >
+                Clear order
+              </button>
+            </div>
+
+            <div className="cart-items-list">
+              {factoryCart.map((c) => {
+                const matched = findMatchingPersonalProduct({ id: c.factoryId, name: c.name });
+                return (
+                  <div key={c.factoryId} className="cart-row">
+                    <div className="cart-row-top">
+                      <div>
+                        <span style={{ fontWeight: 800, fontSize: 14 }}>
+                          {c.emoji} {c.name}
+                        </span>
+                        <div
+                          style={{
+                            fontSize: 11,
+                            color: matched ? "#059669" : "#4f46e5",
+                            fontWeight: 700,
+                          }}
+                        >
+                          {matched
+                            ? `✓ Matches your "${matched.name}" (adds +${c.qty} stock)`
+                            : `✨ Not in your shop yet (auto-creates product +${c.qty} stock)`}
+                        </div>
+                      </div>
+                      <span style={{ fontWeight: 900, color: "var(--macaron-peach-deep)" }}>
+                        RM {formatMoney(c.qty * c.wholesalePrice)}
+                      </span>
+                    </div>
+
+                    <div className="cart-row-controls">
+                      <div className="mini-stepper">
+                        <button
+                          type="button"
+                          onClick={() => updateFactoryCartQty(c.factoryId, -1)}
+                          className="mini-step-btn"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min="1"
+                          max={c.maxStock}
+                          value={c.qty}
+                          onChange={(e) => setFactoryCartExactQty(c.factoryId, e.target.value)}
+                          className="mini-price-input"
+                          style={{ width: 54, textAlign: "center" }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => updateFactoryCartQty(c.factoryId, 1)}
+                          className="mini-step-btn"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <span style={{ fontSize: 12, color: "#334155" }}>
+                        Wholesale @RM {formatMoney(c.wholesalePrice)} / unit
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">
+                💳 Select Online Payment Method (Cash not accepted by Factory)
+              </span>
+              <div className="category-pills">
+                {FACTORY_PAYMENT_METHODS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setFactoryPayMethod(m.id)}
+                    className={`cat-pill ${factoryPayMethod === m.id ? "is-active" : ""}`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <div className="gateway-selected-banner">
+                <span>✅</span>
+                <span>
+                  Selected: <strong>{selectedFactoryMethodObj.id}</strong> —{" "}
+                  {selectedFactoryMethodObj.hint}
+                </span>
+              </div>
+            </div>
+
+            <div className="receipt-total-box" style={{ marginTop: 0 }}>
+              <span className="receipt-total-label">{factoryCartTotalQty} units · Total payable</span>
+              <span className="receipt-total-val">RM {formatMoney(factoryCartTotalCost)}</span>
+            </div>
+
+            <div className="modal-footer-btns">
+              <button
+                type="button"
+                onClick={() => setFactoryCheckoutOpen(false)}
+                className="btn-soft-cancel"
+              >
+                Back to factory
+              </button>
+              <button type="submit" disabled={submitting} className="btn-confirm-out">
+                Proceed to {selectedFactoryMethodObj.id} →
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* =========================================================
+          INTERACTIVE SIMULATED PAYMENT GATEWAY (Bank Login OR TNG QR)
+         ========================================================= */}
+      {gatewayModal && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Simulated Payment Gateway"
+        >
+          <div className="modal-sheet gateway-modal-card">
+            <div className="sheet-handle" aria-hidden="true" />
+            <div className="gateway-badge-top">
+              🔒 SIMULATED PAYMENT GATEWAY · {gatewayModal.title.toUpperCase()}
+            </div>
+
+            {gatewayModal.step === "input" && (
+              <form
+                onSubmit={handleConfirmGatewayStep}
+                className="gateway-body"
+                style={{ textAlign: "left" }}
+              >
+                <div className="gateway-amount-box" style={{ maxWidth: "100%" }}>
+                  <span>
+                    Method: <strong>{gatewayModal.methodObj.id}</strong>
+                  </span>
+                  <strong>RM {formatMoney(gatewayModal.amount)}</strong>
+                </div>
+
+                {gatewayModal.methodObj.type === "bank" ? (
+                  <>
+                    <div className="field-group" style={{ width: "100%" }}>
+                      <label className="field-label" htmlFor="gw-bank">
+                        1. Choose Bank
+                      </label>
+                      <select
+                        id="gw-bank"
+                        value={selectedBank}
+                        onChange={(e) => setSelectedBank(e.target.value)}
+                        className="cute-input cute-input--box"
+                      >
+                        {MALAYSIA_BANKS.map((b) => (
+                          <option key={b} value={b}>
+                            🏦 {b}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field-group" style={{ width: "100%" }}>
+                      <label className="field-label" htmlFor="gw-user">
+                        2. Simulated Account ID / Cardholder
+                      </label>
+                      <input
+                        id="gw-user"
+                        type="text"
+                        placeholder="e.g. demo_user88"
+                        value={bankUsername}
+                        onChange={(e) => setBankUsername(e.target.value)}
+                        className="cute-input cute-input--box"
+                      />
+                    </div>
+
+                    <div className="field-group" style={{ width: "100%" }}>
+                      <label className="field-label" htmlFor="gw-pass">
+                        3. Simulated Password / PIN
+                      </label>
+                      <input
+                        id="gw-pass"
+                        type="password"
+                        placeholder="Enter any demo password"
+                        value={bankPassword}
+                        onChange={(e) => setBankPassword(e.target.value)}
+                        className="cute-input cute-input--box"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    style={{
+                      width: "100%",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: 10,
+                      padding: "10px 0",
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, fontSize: 14, color: "#0f172a" }}>
+                      📱 Scan TNG eWallet / DuitNow QR Code
+                    </div>
+                    <div
+                      style={{
+                        padding: 14,
+                        background: "#ffffff",
+                        borderRadius: 16,
+                        border: "2px solid #2563eb",
+                        boxShadow: "0 6px 18px rgba(37,99,235,0.15)",
+                      }}
+                    >
+                      <svg width="148" height="148" viewBox="0 0 120 120" fill="none">
+                        <rect width="120" height="120" rx="8" fill="#FFFFFF" />
+                        <rect x="10" y="10" width="30" height="30" stroke="#0F172A" strokeWidth="6" />
+                        <rect x="19" y="19" width="12" height="12" fill="#0F172A" />
+                        <rect x="80" y="10" width="30" height="30" stroke="#0F172A" strokeWidth="6" />
+                        <rect x="89" y="19" width="12" height="12" fill="#0F172A" />
+                        <rect x="10" y="80" width="30" height="30" stroke="#0F172A" strokeWidth="6" />
+                        <rect x="19" y="89" width="12" height="12" fill="#0F172A" />
+                        <rect x="50" y="12" width="8" height="8" fill="#0F172A" />
+                        <rect x="64" y="20" width="8" height="16" fill="#0F172A" />
+                        <rect x="48" y="48" width="24" height="24" rx="4" fill="#2563EB" />
+                        <text
+                          x="60"
+                          y="63"
+                          textAnchor="middle"
+                          fill="#FFFFFF"
+                          fontSize="8"
+                          fontWeight="bold"
+                        >
+                          TNG QR
+                        </text>
+                        <rect x="14" y="52" width="12" height="8" fill="#0F172A" />
+                        <rect x="84" y="52" width="12" height="16" fill="#0F172A" />
+                        <rect x="52" y="84" width="16" height="8" fill="#0F172A" />
+                        <rect x="78" y="82" width="10" height="24" fill="#0F172A" />
+                        <rect x="96" y="92" width="12" height="14" fill="#0F172A" />
+                      </svg>
+                    </div>
+                    <div style={{ fontSize: 12, color: "#334155", textAlign: "center" }}>
+                      Open Touch 'n Go eWallet and tap <strong>"I Have Scanned & Paid"</strong>{" "}
+                      below.
+                    </div>
+                  </div>
+                )}
+
+                {gatewayError && (
+                  <div className="auth-notice auth-notice--error" style={{ width: "100%" }}>
+                    ⚠️ {gatewayError}
+                  </div>
+                )}
+
+                <p
+                  className="gateway-boundary-note"
+                  style={{ textAlign: "center", margin: "4px auto" }}
+                >
+                  Boundary Notice: Stops at Payment Gateway authorization — does not enter real
+                  external bank core systems.
+                </p>
+
+                <div className="modal-footer-btns" style={{ width: "100%" }}>
+                  <button
+                    type="button"
+                    onClick={() => setGatewayModal(null)}
+                    className="btn-soft-cancel"
+                  >
+                    Cancel Payment
+                  </button>
+                  <button type="submit" className="btn-confirm-out">
+                    {gatewayModal.methodObj.type === "bank"
+                      ? `Authorize ${selectedBank} Payment`
+                      : "✓ I Have Scanned & Paid"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {gatewayModal.step === "processing" && (
+              <div className="gateway-body">
+                <div className="gateway-spinner" aria-hidden="true" />
+                <h3 className="gateway-title">Verifying with Payment Gateway...</h3>
+                <p className="gateway-sub">
+                  {gatewayModal.methodObj.type === "bank"
+                    ? `Authenticating ${selectedBank} token...`
+                    : "Confirming TNG eWallet QR settlement..."}
+                </p>
+              </div>
+            )}
+
+            {gatewayModal.step === "approved" && (
+              <div className="gateway-body">
+                <div className="gateway-approved-icon">✓</div>
+                <h3 className="gateway-title" style={{ color: "#059669" }}>
+                  Payment Approved!
+                </h3>
+                <p className="gateway-sub">Updating stock & records...</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Batch retail cart checkout drawer */}
       {cartModalOpen && (
         <div
           className="modal-overlay"
@@ -2687,7 +4195,7 @@ function InventoryApp({ currentUser, onLogout }) {
                         <span style={{ fontWeight: 800, fontSize: 14 }}>{c.name}</span>
                       </div>
                       <span style={{ fontWeight: 900, color: "var(--macaron-peach-deep)" }}>
-                        {formatMoney(c.qty * Number(c.unitPrice || 0))}
+                        RM {formatMoney(c.qty * Number(c.unitPrice || 0))}
                       </span>
                     </div>
 
@@ -2729,7 +4237,7 @@ function InventoryApp({ currentUser, onLogout }) {
 
             <div className="field-group">
               <label className="field-label" htmlFor="cart-date">
-                📅 Checkout date (defaults to today; backdate if needed)
+                📅 Checkout date
               </label>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input
@@ -2760,7 +4268,7 @@ function InventoryApp({ currentUser, onLogout }) {
 
             <div className="field-group">
               <label className="field-label" htmlFor="cart-buyer">
-                Customer name / table / note (printed on the receipt, optional)
+                Customer name / table / note (optional)
               </label>
               <input
                 id="cart-buyer"
@@ -2772,9 +4280,34 @@ function InventoryApp({ currentUser, onLogout }) {
               />
             </div>
 
+            <div className="field-group">
+              <span className="field-label">💳 Customer Payment Method</span>
+              <div className="category-pills">
+                {RETAIL_PAYMENT_METHODS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPaymentMethod(m.id)}
+                    className={`cat-pill ${paymentMethod === m.id ? "is-active" : ""}`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <div className="gateway-selected-banner">
+                <span>✅</span>
+                <span>
+                  Selected: <strong>{paymentMethod}</strong>{" "}
+                  {paymentMethod === "Cash"
+                    ? "(Direct cash settlement)"
+                    : "(Opens simulated gateway verification)"}
+                </span>
+              </div>
+            </div>
+
             <div className="receipt-total-box" style={{ marginTop: 0 }}>
               <span className="receipt-total-label">{cartTotalQty} items · Total due</span>
-              <span className="receipt-total-val">{formatMoney(cartTotalAmount)}</span>
+              <span className="receipt-total-val">RM {formatMoney(cartTotalAmount)}</span>
             </div>
 
             <div className="modal-footer-btns">
@@ -2790,7 +4323,7 @@ function InventoryApp({ currentUser, onLogout }) {
                 disabled={submitting || cart.length === 0}
                 className="btn-confirm-out"
               >
-                {submitting ? "Generating receipt..." : "🧾 Confirm sale & print receipt"}
+                {submitting ? "Processing..." : `Pay & Confirm (${paymentMethod})`}
               </button>
             </div>
           </form>
@@ -2831,6 +4364,12 @@ function InventoryApp({ currentUser, onLogout }) {
                   <span>Customer</span>
                   <span>{activeReceipt.buyer}</span>
                 </div>
+                {activeReceipt.paymentMethod && (
+                  <div className="receipt-meta-row">
+                    <span>Payment</span>
+                    <strong>{activeReceipt.paymentMethod} (Paid ✓)</strong>
+                  </div>
+                )}
               </div>
 
               <div className="receipt-table">
@@ -2841,10 +4380,10 @@ function InventoryApp({ currentUser, onLogout }) {
                         {getCategoryEmoji(it.category)} {it.name}
                       </span>
                       <span className="receipt-line-sub">
-                        {it.qty} × {formatMoney(it.unitPrice)}
+                        {it.qty} × RM {formatMoney(it.unitPrice)}
                       </span>
                     </div>
-                    <span className="receipt-line-amt">{formatMoney(it.subtotal)}</span>
+                    <span className="receipt-line-amt">RM {formatMoney(it.subtotal)}</span>
                   </div>
                 ))}
               </div>
@@ -2853,7 +4392,9 @@ function InventoryApp({ currentUser, onLogout }) {
                 <span className="receipt-total-label">
                   Total ({activeReceipt.totalQty} items)
                 </span>
-                <span className="receipt-total-val">{formatMoney(activeReceipt.totalAmount)}</span>
+                <span className="receipt-total-val">
+                  RM {formatMoney(activeReceipt.totalAmount)}
+                </span>
               </div>
 
               <div className="receipt-footer-note">
@@ -2882,7 +4423,7 @@ function InventoryApp({ currentUser, onLogout }) {
         </div>
       )}
 
-      {/* Per-product stock in / out pricing panel (custom date supported) */}
+      {/* Per-product stock in / out pricing panel */}
       {activeAction && (
         <div
           className="modal-overlay"
@@ -2944,7 +4485,7 @@ function InventoryApp({ currentUser, onLogout }) {
 
             <div className="field-group">
               <label className="field-label" htmlFor="move-date">
-                📅 Entry date (defaults to today; backdate if needed)
+                📅 Entry date
               </label>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input
@@ -3075,22 +4616,50 @@ function InventoryApp({ currentUser, onLogout }) {
                 {estimatedProfit !== null && (
                   <strong>
                     Est. margin: {estimatedProfit >= 0 ? "+" : ""}
-                    {formatMoney(estimatedProfit)}
+                    RM {formatMoney(estimatedProfit)}
                   </strong>
                 )}
               </div>
             </div>
 
+            {activeAction.type === "out" && (
+              <div className="field-group">
+                <span className="field-label">💳 Payment Method</span>
+                <div className="category-pills">
+                  {RETAIL_PAYMENT_METHODS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setActionPaymentMethod(m.id)}
+                      className={`cat-pill ${actionPaymentMethod === m.id ? "is-active" : ""}`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="gateway-selected-banner">
+                  <span>✅</span>
+                  <span>
+                    Selected: <strong>{actionPaymentMethod}</strong>
+                  </span>
+                </div>
+              </div>
+            )}
+
             <div className="field-group">
               <label className="field-label" htmlFor="move-note">
-                Note (optional)
+                {activeAction.type === "out"
+                  ? "Customer name / Note (printed on receipt, optional)"
+                  : "Note (optional)"}
               </label>
               <input
                 id="move-note"
                 type="text"
                 value={noteInput}
                 onChange={(e) => setNoteInput(e.target.value)}
-                placeholder="e.g. Sold to Amy / restock"
+                placeholder={
+                  activeAction.type === "out" ? "e.g. Amy / Table 3" : "e.g. Supplier delivery"
+                }
                 className="cute-input cute-input--box"
               />
               <div className="quick-chips">
@@ -3124,7 +4693,7 @@ function InventoryApp({ currentUser, onLogout }) {
                   ? "Submitting..."
                   : activeAction.type === "in"
                   ? "Confirm stock in"
-                  : "Confirm stock out"}
+                  : `Pay (${actionPaymentMethod}) & receipt`}
               </button>
             </div>
           </form>
@@ -3160,10 +4729,9 @@ function InventoryApp({ currentUser, onLogout }) {
                 Original record: {editingLog.type === "in" ? "Stock In +" : "Stock Out -"}
                 {editingLog.quantity} units
                 {editingLog.amount != null
-                  ? ` (amount ${formatMoney(editingLog.amount)})`
+                  ? ` (amount RM ${formatMoney(editingLog.amount)})`
                   : ""}
-                . Changing the date or quantity recalculates stock and the affected daily bills
-                automatically.
+                .
               </div>
             </div>
 
@@ -3300,7 +4868,7 @@ function InventoryApp({ currentUser, onLogout }) {
         </div>
       )}
 
-      {/* Edit / delete product panel */}
+      {/* Edit / delete personal product panel */}
       {editingProduct && (
         <div
           className="modal-overlay"
@@ -3446,15 +5014,40 @@ function InventoryApp({ currentUser, onLogout }) {
 }
 
 export default function App() {
-  const [authSession, setAuthSession] = useState(() => getStoredSession());
+  const [authSession, setAuthSession] = useState(() => {
+    try {
+      const rawAdmin = localStorage.getItem(ADMIN_SESSION_KEY);
+      if (rawAdmin) {
+        const parsed = JSON.parse(rawAdmin);
+        if (parsed?.accountKey === FACTORY_ADMIN_ACCOUNT) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return getStoredSession();
+  });
 
   const handleLogout = () => {
+    try {
+      localStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {
+      // ignore
+    }
     clearStoredSession();
     setAuthSession(null);
   };
 
   if (!authSession) {
     return <AuthScreen onLoginSuccess={setAuthSession} />;
+  }
+
+  if (
+    authSession.role === "factory_admin" ||
+    authSession.accountKey === FACTORY_ADMIN_ACCOUNT
+  ) {
+    return <FactoryAdminPortal currentUser={authSession} onLogout={handleLogout} />;
   }
 
   return <InventoryApp currentUser={authSession} onLogout={handleLogout} />;
