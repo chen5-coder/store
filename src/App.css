@@ -3076,3 +3076,122 @@ select:focus-visible {
   color: var(--ink-muted);
   line-height: 1.4;
 }
+
+/* =========================================================
+   高对比度文字颜色修复（覆盖过浅的字体颜色）
+   ========================================================= */
+:root {
+  --ink-primary: #0f172a;   /* 深炭黑主文字 */
+  --ink-secondary: #334155; /* 深石板灰次级文字（原浅灰容易看不清） */
+  --ink-muted: #475569;     /* 辅助说明文字 */
+}
+
+body,
+.pastel-shell,
+.app-container {
+  color: #0f172a;
+}
+
+/* 登录页 & 顶部品牌栏副标题、脚注 */
+.brand-title,
+.section-heading {
+  color: #0f172a !important;
+}
+
+.brand-subtitle,
+.auth-subtitle,
+.auth-footnote,
+.empty-desc,
+.summary-sub,
+.trend-subtitle,
+.trend-kpi-label,
+.log-sub,
+.pricing-hint,
+.receipt-footer-note {
+  color: #334155 !important;
+}
+
+/* 表单标签与输入框文字 */
+.field-label,
+.dual-price-title {
+  color: #1e293b !important;
+  font-weight: 700;
+}
+
+.cute-input,
+.sort-select,
+.mini-price-input {
+  color: #0f172a !important;
+}
+
+.cute-input::placeholder {
+  color: #64748b !important;
+  opacity: 1;
+}
+
+/* 登录/注册切换标签 & 分类胶囊未选中状态 */
+.auth-mode-btn,
+.cat-pill,
+.quick-chip,
+.log-mini-btn,
+.rank-tab-btn,
+.desktop-nav-btn,
+.nav-item {
+  color: #1e293b !important;
+}
+
+/* 选中状态的按钮保证文字清晰 */
+.auth-mode-btn.is-active,
+.primary-cute-btn,
+.btn-confirm-in,
+.btn-confirm-out,
+.floating-cart-btn {
+  color: #ffffff !important;
+}
+
+/* 汇总卡片数值与标题 */
+.summary-label {
+  color: #334155 !important;
+  font-weight: 700;
+}
+
+.summary-value {
+  color: #0f172a !important;
+}
+
+.photo-preview {
+  position: relative;
+}
+
+.photo-check-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+}
+
+.photo-status-text {
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.photo-status-text--ok {
+  color: #059669;
+}
+
+.photo-status-text--err {
+  color: #e11d48;
+}

@@ -121,34 +121,63 @@ function fileToThumb(file, size = 400) {
 }
 
 function PhotoPicker({ value, emoji, onChange }) {
+  const [status, setStatus] = useState("idle"); // "idle" | "loading" | "uploaded" | "error"
+
   const pick = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
+    setStatus("loading");
     try {
-      onChange(await fileToThumb(f));
+      const thumb = await fileToThumb(f);
+      onChange(thumb);
+      setStatus("uploaded");
     } catch {
-      /* ignore */
+      setStatus("error");
     }
     e.target.value = "";
   };
+
+  const handleRemove = () => {
+    onChange("");
+    setStatus("idle");
+  };
+
   return (
     <div className="photo-picker">
       <div className="photo-preview">
         {value ? <img src={value} alt="Product photo" /> : emoji}
+        {value && <span className="photo-check-badge" aria-label="Uploaded">✓</span>}
       </div>
       <div className="photo-actions">
         <label className="photo-btn">
-          📷 {value ? "Change photo" : "Take photo / Choose image"}
-          <input type="file" accept="image/*" onChange={pick} />
+          {status === "loading"
+            ? "⏳ Processing..."
+            : value
+            ? "📷 Change photo"
+            : "📷 Take photo / Choose image"}
+          <input
+            type="file"
+            accept="image/*"
+            disabled={status === "loading"}
+            onChange={pick}
+          />
         </label>
         {value && (
           <button
             type="button"
             className="photo-btn photo-btn--ghost"
-            onClick={() => onChange("")}
+            onClick={handleRemove}
           >
             Remove
           </button>
+        )}
+        {value && status !== "loading" && (
+          <span className="photo-status-text photo-status-text--ok">✓ Photo uploaded</span>
+        )}
+        {status === "error" && (
+          <span className="photo-status-text photo-status-text--err">
+            ⚠️ Could not read image (try JPG/PNG)
+          </span>
         )}
       </div>
     </div>
@@ -161,6 +190,7 @@ function AuthScreen({ onLoginSuccess }) {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -173,6 +203,8 @@ function AuthScreen({ onLoginSuccess }) {
     setSuccessMsg("");
     setPassword("");
     setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
   };
 
   const handleSubmit = async (e) => {
@@ -193,6 +225,8 @@ function AuthScreen({ onLoginSuccess }) {
         setAccount(res.accountName);
         setPassword("");
         setConfirmPassword("");
+        setShowPassword(false);
+        setShowConfirmPassword(false);
         setSuccessMsg("🎉 Registration successful! Please log in with the password you just set.");
         return;
       }
@@ -239,7 +273,7 @@ function AuthScreen({ onLoginSuccess }) {
             </div>
             <div>
               <h1 className="brand-title">Stock Ledger</h1>
-              <p className="auth-subtitle">Log in or register a local account to open your dashboard</p>
+              <p className="auth-subtitle">Log in or register an account to open your dashboard</p>
             </div>
           </div>
 
@@ -260,13 +294,13 @@ function AuthScreen({ onLoginSuccess }) {
               onClick={() => switchMode("register")}
               className={`auth-mode-btn ${mode === "register" ? "is-active" : ""}`}
             >
-              ✨ Register account
+              ✨ Register an account
             </button>
           </div>
 
           {mode === "login" && registeredCount === 0 && !errorMsg && !successMsg && (
             <div className="auth-notice auth-notice--tip">
-              🍮 First time here? Tap "Register account" above to create a local login account first.
+              🍮 First time here? Tap "Register an account" above to create a local login account first.
             </div>
           )}
 
@@ -332,15 +366,25 @@ function AuthScreen({ onLoginSuccess }) {
                 <label className="field-label" htmlFor="auth-confirm-password">
                   Confirm password *
                 </label>
-                <input
-                  id="auth-confirm-password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  placeholder="Re-enter the same password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="cute-input cute-input--box"
-                />
+                <div className="auth-password-wrap">
+                  <input
+                    id="auth-confirm-password"
+                    type={showConfirmPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="Re-enter the same password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="cute-input cute-input--box auth-password-input"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    className="auth-eye-btn"
+                    aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                  >
+                    {showConfirmPassword ? "🙈" : "👁️"}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -354,7 +398,7 @@ function AuthScreen({ onLoginSuccess }) {
                   ? "Encrypting and saving..."
                   : "Verifying..."
                 : mode === "register"
-                ? "✨ Register local account"
+                ? "✨ Create account"
                 : "🔑 Log in to dashboard"}
             </button>
           </form>
@@ -370,6 +414,11 @@ function AuthScreen({ onLoginSuccess }) {
 }
 
 function InventoryApp({ currentUser, onLogout }) {
+  const userKey = encodeURIComponent(currentUser.accountKey);
+  const productsCol = collection(db, "users", userKey, "products");
+  const logsCol = collection(db, "users", userKey, "stock_logs");
+  const billsCol = collection(db, "users", userKey, "daily_bills");
+
   const [products, setProducts] = useState([]);
   const [logs, setLogs] = useState([]);
   const [bills, setBills] = useState([]);
@@ -449,32 +498,37 @@ function InventoryApp({ currentUser, onLogout }) {
     }, 3000);
   };
 
-  const ensureDailyBill = async (dateKey = getLocalDateKey()) => {
-    const billRef = doc(db, "daily_bills", dateKey);
-    await setDoc(
-      billRef,
+  useEffect(() => {
+    setProducts([]);
+    setLogs([]);
+    setBills([]);
+    setCart([]);
+
+    const userProductsCol = collection(db, "users", userKey, "products");
+    const userLogsCol = collection(db, "users", userKey, "stock_logs");
+    const userBillsCol = collection(db, "users", userKey, "daily_bills");
+
+    const todayKey = getLocalDateKey();
+    setDoc(
+      doc(userBillsCol, todayKey),
       {
-        dateKey,
+        dateKey: todayKey,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
-    );
-  };
+    ).catch((err) => console.error("Failed to initialize today's bill:", err));
 
-  useEffect(() => {
-    ensureDailyBill().catch((err) => console.error("Failed to initialize today's bill:", err));
-
-    const qProducts = query(collection(db, "products"), orderBy("createdAt", "desc"));
+    const qProducts = query(userProductsCol, orderBy("createdAt", "desc"));
     const unsubProducts = onSnapshot(qProducts, (snap) => {
       setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
 
-    const qLogs = query(collection(db, "stock_logs"), orderBy("createdAt", "desc"));
+    const qLogs = query(userLogsCol, orderBy("createdAt", "desc"));
     const unsubLogs = onSnapshot(qLogs, (snap) => {
       setLogs(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
 
-    const qBills = query(collection(db, "daily_bills"), orderBy("dateKey", "desc"));
+    const qBills = query(userBillsCol, orderBy("dateKey", "desc"));
     const unsubBills = onSnapshot(qBills, (snap) => {
       setBills(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
@@ -485,7 +539,7 @@ function InventoryApp({ currentUser, onLogout }) {
       unsubBills();
       if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
     };
-  }, []);
+  }, [userKey]);
 
   // =========================================================
   // Batch checkout cart logic (supports a custom date)
@@ -611,9 +665,9 @@ function InventoryApp({ currentUser, onLogout }) {
         if (unitPrice > 0) {
           prodPatch.sellPrice = unitPrice;
         }
-        batch.update(doc(db, "products", item.productId), prodPatch);
+        batch.update(doc(productsCol, item.productId), prodPatch);
 
-        const logRef = doc(collection(db, "stock_logs"));
+        const logRef = doc(logsCol);
         batch.set(logRef, {
           productId: item.productId,
           productName: item.name,
@@ -641,7 +695,7 @@ function InventoryApp({ currentUser, onLogout }) {
       const roundedTotal = Number(batchOutAmount.toFixed(2));
 
       batch.set(
-        doc(db, "daily_bills", targetDateKey),
+        doc(billsCol, targetDateKey),
         {
           dateKey: targetDateKey,
           outCount: increment(batchOutQty),
@@ -846,7 +900,7 @@ function InventoryApp({ currentUser, onLogout }) {
 
     setSubmitting(true);
     try {
-      await updateDoc(doc(db, "products", editingProduct.id), {
+      await updateDoc(doc(productsCol, editingProduct.id), {
         name: cleanName,
         imageUrl: editImage || null,
         category: editCategory,
@@ -875,7 +929,7 @@ function InventoryApp({ currentUser, onLogout }) {
     setSubmitting(true);
     try {
       const targetName = editingProduct.name;
-      await deleteDoc(doc(db, "products", editingProduct.id));
+      await deleteDoc(doc(productsCol, editingProduct.id));
       setEditingProduct(null);
       setConfirmDelete(false);
       showTip(`Product deleted: ${targetName} (historical records are preserved)`);
@@ -888,8 +942,7 @@ function InventoryApp({ currentUser, onLogout }) {
   };
 
   // =========================================================
-  // Edit / undo transaction logic (supports changing the date and
-  // rolling back / re-applying daily bills across days)
+  // Edit / undo transaction logic
   // =========================================================
   const openEditLogModal = (log) => {
     setEditingLog(log);
@@ -979,8 +1032,7 @@ function InventoryApp({ currentUser, onLogout }) {
       const batch = writeBatch(db);
       const roundedNewAmt = Number(newAmount.toFixed(2));
 
-      // 1. Update the transaction itself (including the new date)
-      batch.update(doc(db, "stock_logs", editingLog.id), {
+      batch.update(doc(logsCol, editingLog.id), {
         dateKey: newDateKey,
         type: editLogType,
         quantity: newQty,
@@ -990,16 +1042,13 @@ function InventoryApp({ currentUser, onLogout }) {
         updatedAt: serverTimestamp(),
       });
 
-      // 2. Update the linked product's stock
       if (linkedProduct && netStockDelta !== 0) {
-        batch.update(doc(db, "products", linkedProduct.id), {
+        batch.update(doc(productsCol, linkedProduct.id), {
           stock: increment(netStockDelta),
           updatedAt: serverTimestamp(),
         });
       }
 
-      // 3. Update the unique daily bill (same-day edits and
-      //    cross-day corrections are both supported)
       if (oldDateKey === newDateKey) {
         const billPatch = { updatedAt: serverTimestamp() };
         if (oldType === editLogType) {
@@ -1023,9 +1072,8 @@ function InventoryApp({ currentUser, onLogout }) {
           billPatch.inCount = increment(newQty);
           billPatch.inAmount = increment(roundedNewAmt);
         }
-        batch.set(doc(db, "daily_bills", newDateKey), billPatch, { merge: true });
+        batch.set(doc(billsCol, newDateKey), billPatch, { merge: true });
       } else {
-        // Cross-day change: roll back the old date's bill and apply to the new one
         const oldBillRollback =
           oldType === "in"
             ? {
@@ -1058,8 +1106,8 @@ function InventoryApp({ currentUser, onLogout }) {
                 updatedAt: serverTimestamp(),
               };
 
-        batch.set(doc(db, "daily_bills", oldDateKey), oldBillRollback, { merge: true });
-        batch.set(doc(db, "daily_bills", newDateKey), newBillApply, { merge: true });
+        batch.set(doc(billsCol, oldDateKey), oldBillRollback, { merge: true });
+        batch.set(doc(billsCol, newDateKey), newBillApply, { merge: true });
       }
 
       await batch.commit();
@@ -1094,10 +1142,10 @@ function InventoryApp({ currentUser, onLogout }) {
     try {
       const batch = writeBatch(db);
 
-      batch.delete(doc(db, "stock_logs", targetLog.id));
+      batch.delete(doc(logsCol, targetLog.id));
 
       if (linkedProduct && revertStockDelta !== 0) {
-        batch.update(doc(db, "products", linkedProduct.id), {
+        batch.update(doc(productsCol, linkedProduct.id), {
           stock: increment(revertStockDelta),
           updatedAt: serverTimestamp(),
         });
@@ -1119,7 +1167,7 @@ function InventoryApp({ currentUser, onLogout }) {
               updatedAt: serverTimestamp(),
             };
 
-      batch.set(doc(db, "daily_bills", billDateKey), billRollback, { merge: true });
+      batch.set(doc(billsCol, billDateKey), billRollback, { merge: true });
 
       await batch.commit();
       setEditingLog(null);
@@ -1134,7 +1182,7 @@ function InventoryApp({ currentUser, onLogout }) {
   };
 
   // =========================================================
-  // Add product & confirm per-product stock move (custom date supported)
+  // Add product & confirm per-product stock move
   // =========================================================
   const handleAddProduct = async (e) => {
     e.preventDefault();
@@ -1162,7 +1210,7 @@ function InventoryApp({ currentUser, onLogout }) {
       const targetDateKey = addDate || getLocalDateKey();
       const batch = writeBatch(db);
 
-      const newProductRef = doc(collection(db, "products"));
+      const newProductRef = doc(productsCol);
       batch.set(newProductRef, {
         name: cleanName,
         imageUrl: image || null,
@@ -1179,7 +1227,7 @@ function InventoryApp({ currentUser, onLogout }) {
         initStock > 0 && parsedCost !== null ? Number((initStock * parsedCost).toFixed(2)) : 0;
 
       if (initStock > 0) {
-        const newLogRef = doc(collection(db, "stock_logs"));
+        const newLogRef = doc(logsCol);
         batch.set(newLogRef, {
           productId: newProductRef.id,
           productName: cleanName,
@@ -1194,7 +1242,7 @@ function InventoryApp({ currentUser, onLogout }) {
         });
       }
 
-      const billRef = doc(db, "daily_bills", targetDateKey);
+      const billRef = doc(billsCol, targetDateKey);
       batch.set(
         billRef,
         {
@@ -1256,10 +1304,17 @@ function InventoryApp({ currentUser, onLogout }) {
 
     setSubmitting(true);
     try {
-      const targetDateKey = actionDate || getLocalDateKey();
+      const now = new Date();
+      const targetDateKey = actionDate || getLocalDateKey(now);
       const itemCategory = normalizeCategory(product.category);
       const delta = type === "in" ? qty : -qty;
       const roundedAmount = Number(parsedTotalAmount.toFixed(2));
+      const isOut = type === "out";
+
+      // 单品 Stock Out 也生成收据编号
+      const receiptNo = isOut ? generateReceiptNo(targetDateKey) : null;
+      const buyer = noteInput.trim() || "Walk-in customer";
+      const timeStr = targetDateKey === getLocalDateKey(now) ? getTimeString(now) : "Backdated";
 
       const batch = writeBatch(db);
 
@@ -1269,12 +1324,12 @@ function InventoryApp({ currentUser, onLogout }) {
       };
       if (parsedUnitPrice !== null) {
         if (type === "in") productPatch.costPrice = parsedUnitPrice;
-        if (type === "out") productPatch.sellPrice = parsedUnitPrice;
+        if (isOut) productPatch.sellPrice = parsedUnitPrice;
       }
-      batch.update(doc(db, "products", product.id), productPatch);
+      batch.update(doc(productsCol, product.id), productPatch);
 
-      const newLogRef = doc(collection(db, "stock_logs"));
-      batch.set(newLogRef, {
+      const newLogRef = doc(logsCol);
+      const logPayload = {
         productId: product.id,
         productName: product.name,
         category: itemCategory,
@@ -1282,10 +1337,17 @@ function InventoryApp({ currentUser, onLogout }) {
         quantity: qty,
         unitPrice: parsedUnitPrice,
         amount: totalAmountInput.trim() === "" ? null : roundedAmount,
-        note: noteInput.trim() || (type === "in" ? "Stock-in restock" : "Stock-out / sale"),
+        note: noteInput.trim() || (type === "in" ? "Stock-in restock" : `Receipt ${receiptNo}`),
         dateKey: targetDateKey,
         createdAt: serverTimestamp(),
-      });
+      };
+
+      if (isOut) {
+        logPayload.receiptNo = receiptNo;
+        logPayload.buyerName = buyer;
+      }
+
+      batch.set(newLogRef, logPayload);
 
       const billUpdate =
         type === "in"
@@ -1303,9 +1365,32 @@ function InventoryApp({ currentUser, onLogout }) {
               moveCount: increment(1),
               updatedAt: serverTimestamp(),
             };
-      batch.set(doc(db, "daily_bills", targetDateKey), billUpdate, { merge: true });
+      batch.set(doc(billsCol, targetDateKey), billUpdate, { merge: true });
 
       await batch.commit();
+
+      // Stock Out 完成后直接弹出电子收据
+      if (isOut) {
+        const effectiveUnitPrice =
+          parsedUnitPrice !== null ? parsedUnitPrice : Number((roundedAmount / qty).toFixed(2));
+        setActiveReceipt({
+          receiptNo,
+          dateKey: targetDateKey,
+          timeStr,
+          buyer,
+          items: [
+            {
+              name: product.name,
+              category: itemCategory,
+              qty,
+              unitPrice: effectiveUnitPrice,
+              subtotal: roundedAmount,
+            },
+          ],
+          totalQty: qty,
+          totalAmount: roundedAmount,
+        });
+      }
 
       setActiveAction(null);
       setQtyInput("1");
@@ -1315,7 +1400,7 @@ function InventoryApp({ currentUser, onLogout }) {
       showTip(
         type === "in"
           ? `Stock-in +${qty} recorded (${product.name} · ${targetDateKey})`
-          : `Stock-out -${qty} recorded (${product.name} · ${targetDateKey})`
+          : `Stock-out -${qty} recorded & receipt generated (${product.name})`
       );
     } catch (err) {
       console.error(err);
@@ -1628,9 +1713,11 @@ function InventoryApp({ currentUser, onLogout }) {
             onClick={() => setTab("bills")}
             className="summary-card summary-card--mint clickable"
           >
-            <div className="summary-label">💰 Today's sales</div>
-            <div className="summary-value">{formatMoney(todayOutAmount)}</div>
-            <div className="summary-sub">Purchases {formatMoney(todayInAmount)}</div>
+            <div className="summary-label">💰 Today's Sales (Revenue)</div>
+            <div className="summary-value">RM {formatMoney(todayOutAmount)}</div>
+            <div className="summary-sub">
+              📥 Restock spent: RM {formatMoney(todayInAmount)} · View bills ›
+            </div>
           </button>
 
           <div className="summary-card summary-card--lavender">
@@ -3044,7 +3131,7 @@ function InventoryApp({ currentUser, onLogout }) {
         </div>
       )}
 
-      {/* Edit / undo transaction modal (date changes recalculate bills across days) */}
+      {/* Edit / undo transaction modal */}
       {editingLog && (
         <div
           className="modal-overlay"

@@ -1,5 +1,8 @@
-const LOCAL_USERS_STORAGE_KEY = "store_ledger_local_users_v1";
+import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "./firebase";
+
 const LOCAL_SESSION_STORAGE_KEY = "store_ledger_local_session_v1";
+const ACCOUNTS_COLLECTION = "accounts";
 
 function bytesToHex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -18,7 +21,6 @@ function generateSalt() {
   return fallback;
 }
 
-// Pure-JS SHA-256 fallback when crypto.subtle is unavailable (e.g. non-HTTPS LAN preview)
 function sha256FallbackHex(input) {
   const utf8 = unescape(encodeURIComponent(input));
   const msgLen = utf8.length;
@@ -113,27 +115,12 @@ function constantTimeEquals(a, b) {
   return diff === 0;
 }
 
-function readLocalUsers() {
-  try {
-    const raw = localStorage.getItem(LOCAL_USERS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalUsers(users) {
-  localStorage.setItem(LOCAL_USERS_STORAGE_KEY, JSON.stringify(users));
-}
-
 export function normalizeAccountKey(rawAccount) {
   return String(rawAccount || "").trim().toLowerCase();
 }
 
 export function getRegisteredAccountCount() {
-  return readLocalUsers().length;
+  return 1;
 }
 
 export function getStoredSession() {
@@ -145,15 +132,9 @@ export function getStoredSession() {
       localStorage.removeItem(LOCAL_SESSION_STORAGE_KEY);
       return null;
     }
-    const users = readLocalUsers();
-    const matched = users.find((u) => u.accountKey === session.accountKey);
-    if (!matched) {
-      localStorage.removeItem(LOCAL_SESSION_STORAGE_KEY);
-      return null;
-    }
     return {
-      accountKey: matched.accountKey,
-      accountName: matched.displayAccount,
+      accountKey: session.accountKey,
+      accountName: session.accountName,
       loginAt: session.loginAt || "",
     };
   } catch {
@@ -199,29 +180,34 @@ export async function registerLocalAccount({ account, password, confirmPassword 
     return { ok: false, error: "Passwords do not match — please confirm again" };
   }
 
-  const users = readLocalUsers();
-  if (users.some((u) => u.accountKey === accountKey)) {
-    return { ok: false, error: "This account/email is already registered — log in or use a different one" };
+  try {
+    const docId = encodeURIComponent(accountKey);
+    const accountRef = doc(db, ACCOUNTS_COLLECTION, docId);
+    const existingSnap = await getDoc(accountRef);
+
+    if (existingSnap.exists()) {
+      return { ok: false, error: "This account/email is already registered — log in or use a different one" };
+    }
+
+    const salt = generateSalt();
+    const passwordHash = await hashPasswordWithSalt(password, salt);
+
+    await setDoc(accountRef, {
+      accountKey,
+      displayAccount,
+      salt,
+      passwordHash,
+      createdAt: serverTimestamp(),
+    });
+
+    return {
+      ok: true,
+      accountName: displayAccount,
+    };
+  } catch (err) {
+    console.error("Failed to register account in Firestore:", err);
+    return { ok: false, error: "Cloud registration failed — check your network or Firestore rules" };
   }
-
-  const salt = generateSalt();
-  const passwordHash = await hashPasswordWithSalt(password, salt);
-
-  const newUser = {
-    id: `local_${Date.now()}_${salt.slice(0, 8)}`,
-    accountKey,
-    displayAccount,
-    salt,
-    passwordHash,
-    createdAt: new Date().toISOString(),
-  };
-
-  writeLocalUsers([...users, newUser]);
-
-  return {
-    ok: true,
-    accountName: displayAccount,
-  };
 }
 
 export async function loginLocalAccount({ account, password }) {
@@ -235,27 +221,35 @@ export async function loginLocalAccount({ account, password }) {
     return { ok: false, error: "Please enter your password" };
   }
 
-  const users = readLocalUsers();
-  const matched = users.find((u) => u.accountKey === accountKey);
-  if (!matched) {
-    return { ok: false, error: "This account is not registered — switch to \"Register account\" to create one first" };
+  try {
+    const docId = encodeURIComponent(accountKey);
+    const accountRef = doc(db, ACCOUNTS_COLLECTION, docId);
+    const snap = await getDoc(accountRef);
+
+    if (!snap.exists()) {
+      return { ok: false, error: "This account is not registered — switch to \"Register an account\" to create one first" };
+    }
+
+    const matched = snap.data();
+    const candidateHash = await hashPasswordWithSalt(password, matched.salt);
+    if (!constantTimeEquals(candidateHash, matched.passwordHash)) {
+      return { ok: false, error: "Incorrect password — use the password set at registration" };
+    }
+
+    const session = {
+      accountKey: matched.accountKey,
+      accountName: matched.displayAccount || displayAccount,
+      loginAt: new Date().toISOString(),
+    };
+
+    localStorage.setItem(LOCAL_SESSION_STORAGE_KEY, JSON.stringify(session));
+
+    return {
+      ok: true,
+      session,
+    };
+  } catch (err) {
+    console.error("Failed to log in with Firestore account:", err);
+    return { ok: false, error: "Login check failed — check your network or Firestore rules" };
   }
-
-  const candidateHash = await hashPasswordWithSalt(password, matched.salt);
-  if (!constantTimeEquals(candidateHash, matched.passwordHash)) {
-    return { ok: false, error: "Incorrect password — use the password set at registration" };
-  }
-
-  const session = {
-    accountKey: matched.accountKey,
-    accountName: matched.displayAccount,
-    loginAt: new Date().toISOString(),
-  };
-
-  localStorage.setItem(LOCAL_SESSION_STORAGE_KEY, JSON.stringify(session));
-
-  return {
-    ok: true,
-    session,
-  };
 }
